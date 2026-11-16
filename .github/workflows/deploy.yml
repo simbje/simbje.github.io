@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   generate-and-deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     environment:
       name: github-pages
@@ -53,8 +53,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.R_LIBS_USER }}
-          key: ${{ runner.os }}-r-4.4-${{ hashFiles('ssb-daily/r-packages.txt') }}
-          restore-keys: ${{ runner.os }}-r-4.4-
+          key: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-${{ hashFiles('ssb-daily/r-packages.txt') }}
+          restore-keys: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-
 
       - name: 📚 Install R packages
         run: |

@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   scrape-and-classify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: 📥 Checkout repo
@@ -37,8 +37,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.R_LIBS_USER }}
-          key: ${{ runner.os }}-r-4.4-finn-${{ hashFiles('finn-housing/r-packages.txt') }}
-          restore-keys: ${{ runner.os }}-r-4.4-finn-
+          key: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-finn-${{ hashFiles('finn-housing/r-packages.txt') }}
+          restore-keys: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-finn-
 
       - name: 📚 Install R packages
         run: |

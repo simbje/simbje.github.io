@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: 📥 Checkout repo
@@ -32,8 +32,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.R_LIBS_USER }}
-          key: ${{ runner.os }}-r-4.4-ssrn-${{ hashFiles('ssrn-research/r-packages.txt') }}
-          restore-keys: ${{ runner.os }}-r-4.4-ssrn-
+          key: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-ssrn-${{ hashFiles('ssrn-research/r-packages.txt') }}
+          restore-keys: ${{ runner.os }}-${{ env.ImageOS }}-r-4.4-ssrn-
 
       - name: 📚 Install R packages
         run: |
