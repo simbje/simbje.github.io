@@ -1,0 +1,310 @@
+{
+  "run_date": "2026-12-16",
+  "candidates_count": 72,
+  "sources_used": ["arxiv:stat.ML", "arxiv:cs.LG", "arxiv:stat.ME", "arxiv:econ.TH", "arxiv:stat.AP", "arxiv:econ.EM", "arxiv:q-fin.RM", "arxiv:q-fin.MF", "arxiv:q-fin.CP", "arxiv:q-fin.ST", "arxiv:q-fin.TR", "arxiv:q-fin.PM", "arxiv:econ.GN"],
+  "bucket_counts": {
+    "data_science": 26,
+    "finance": 25,
+    "social_sciences": 25
+  },
+  "top_papers": {
+    "data_science": [
+      {
+        "id": "arxiv:2612.23671",
+        "rank": 1,
+        "title": "StrWAEs to Invariant Representations",
+        "authors": "Hyunjong Lee",
+        "url": "https://arxiv.org/abs/2612.23671",
+        "source": "arxiv",
+        "why_trending": "Demonstrates WAE flexibility for structural constraints and invariant representation learning, advancing unsupervised generative modeling with principled approaches to nuisance-invariance.",
+        "topics": [
+          "Generative Models and Representation Learning",
+          "Structural Constraints in Deep Learning"
+        ]
+      },
+      {
+        "id": "arxiv:2612.23707",
+        "rank": 2,
+        "title": "Playing the Long Game: Adversarial Self-Play for Multi-Turn Safety",
+        "authors": "Mickel Liu",
+        "url": "https://arxiv.org/abs/2612.23707",
+        "source": "arxiv",
+        "why_trending": "Addresses multi-turn adversarial robustness in LLMs through self-play, tackling the critical safety challenge where decomposed attacks bypass single-turn defenses.",
+        "topics": [
+          "AI Safety and Adversarial Robustness",
+          "Multi-turn Language Model Interaction"
+        ]
+      },
+      {
+        "id": "arxiv:2612.23735",
+        "rank": 3,
+        "title": "Saturn: the frontier time-series foundation model for physical systems",
+        "authors": "Riccardo Maggioni",
+        "url": "https://arxiv.org/abs/2612.23735",
+        "source": "arxiv",
+        "why_trending": "Introduces Saturn, a foundation model for industrial time-series capturing regime detection and anomaly forecasting, addressing real-world factory data at unprecedented scale.",
+        "topics": [
+          "Time-Series Foundation Models",
+          "Physical System Dynamics"
+        ]
+      },
+      {
+        "id": "arxiv:2612.23696",
+        "rank": 4,
+        "title": "Identifying non-autonomous dynamics via hierarchical Koopman representations: Dynamical reorganization during sleep-state transitions",
+        "authors": "Geonhee Ryu",
+        "url": "https://arxiv.org/abs/2612.23696",
+        "source": "arxiv",
+        "why_trending": "Combines Koopman theory with hierarchical learning to identify non-autonomous dynamics, enabling reconstruction of time-varying biophysical systems from sparse observations.",
+        "topics": [
+          "Koopman Operator Learning",
+          "Dynamical Systems Identification"
+        ]
+      },
+      {
+        "id": "arxiv:2612.23676",
+        "rank": 5,
+        "title": "Unsupervised LSTM-Autoencoder for Credit Card Fraud Screening under a Fixed Review Budget",
+        "authors": "Hong Nhung Nguyen",
+        "url": "https://arxiv.org/abs/2612.23676",
+        "source": "arxiv",
+        "why_trending": "Applies unsupervised LSTM-autoencoders to fraud detection under review budget constraints, achieving high precision with minimal labeled data in production settings.",
+        "topics": [
+          "Anomaly Detection and Fraud",
+          "Practical ML Applications"
+        ]
+      }
+    ],
+    "finance": [
+      {
+        "id": "arxiv:2612.23417",
+        "rank": 1,
+        "title": "LEXICON: Making Factors Talk with Language-Grounded Anchors in Stock Return Prediction",
+        "authors": "Namhyoung Kim",
+        "url": "https://arxiv.org/abs/2612.23417",
+        "source": "arxiv",
+        "why_trending": "LEXICON merges interpretability with predictive power in stock returns using grounded language anchors, addressing the critical need for stable financial latent factors.",
+        "topics": [
+          "Neural Factor Models and Interpretability",
+          "NLP for Finance"
+        ]
+      },
+      {
+        "id": "arxiv:2612.21344",
+        "rank": 2,
+        "title": "Implied Volatility Surface Forecasting Under Earnings-Driven Distribution Shift: Transfer from Ordinary Trading Days",
+        "authors": "Hyunoh Yeo",
+        "url": "https://arxiv.org/abs/2612.21344",
+        "source": "arxiv",
+        "why_trending": "Forecasts implied volatility surface shifts under earnings announcements via transfer learning, capturing scheduled distribution breaks that standard models miss.",
+        "topics": [
+          "Volatility and Surface Dynamics",
+          "Transfer Learning in Finance"
+        ]
+      },
+      {
+        "id": "arxiv:2612.23744",
+        "rank": 3,
+        "title": "Payoff-Lifted Physics-Informed Deep Operator Networks for Option Pricing under Jump-Diffusion and Stochastic-Volatility Models",
+        "authors": "Alok Kumar",
+        "url": "https://arxiv.org/abs/2612.23744",
+        "source": "arxiv",
+        "why_trending": "Physics-informed DeepONet for option pricing under jump-diffusion models, embedding payoff structure to capture nonlocal dynamics without labeled data.",
+        "topics": [
+          "Physics-Informed ML for Pricing",
+          "Option Pricing Models"
+        ]
+      },
+      {
+        "id": "arxiv:2612.21541",
+        "rank": 4,
+        "title": "Corporate Bond Valuation with Machine Learning: Model Choice and Investment Performance",
+        "authors": "Kaname Imagawa",
+        "url": "https://arxiv.org/abs/2612.21541",
+        "source": "arxiv",
+        "why_trending": "Examines tree-based models for corporate bond valuation, showing that estimation performance doesn't guarantee investment returns—a critical insight for model selection.",
+        "topics": [
+          "Machine Learning for Bond Markets",
+          "Model Evaluation in Finance"
+        ]
+      },
+      {
+        "id": "arxiv:2612.19711",
+        "rank": 5,
+        "title": "Passive-Action Residual Flow Matching for Agent-Responsive Limit Order Book Simulation",
+        "authors": "Ximan Sun",
+        "url": "https://arxiv.org/abs/2612.19711",
+        "source": "arxiv",
+        "why_trending": "PAR-FM enables limit order book simulation to generalize to unseen order sizes via residual flow matching, with practical applications in market microstructure.",
+        "topics": [
+          "Generative Models for Market Simulation",
+          "Order Book Dynamics"
+        ]
+      }
+    ],
+    "social_sciences": [
+      {
+        "id": "arxiv:2612.21356",
+        "rank": 1,
+        "title": "Dividing the Rents",
+        "authors": "Manudeep Bhuller",
+        "url": "https://arxiv.org/abs/2612.21356",
+        "source": "arxiv",
+        "why_trending": "Revisits rent-sharing literature, exposing normalization bias and demonstrating that division-bias-corrected elasticities are substantially higher—redirecting labor economics debate.",
+        "topics": [
+          "Labor Market Imperfections and Wage Dynamics",
+          "Econometric Methods"
+        ]
+      },
+      {
+        "id": "arxiv:2612.22804",
+        "rank": 2,
+        "title": "Wealth does not trickle down: a calibrated model of a century of wealth dynamics in the United States and France",
+        "authors": "Alejandro M. F. Rivas",
+        "url": "https://arxiv.org/abs/2612.22804",
+        "source": "arxiv",
+        "why_trending": "Calibrates wealth-exchange model on century of US-France data, explaining resurgent inequality through earnings gaps and asset returns rather than intergenerational transmission.",
+        "topics": [
+          "Wealth Dynamics and Inequality",
+          "Calibration Methods"
+        ]
+      },
+      {
+        "id": "arxiv:2612.21464",
+        "rank": 3,
+        "title": "Delegated Bidding",
+        "authors": "Idione Meneghel",
+        "url": "https://arxiv.org/abs/2612.21464",
+        "source": "arxiv",
+        "why_trending": "Studies delegated bidding under moral hazard with competing mechanisms, characterizing equilibrium bid distortions and principal-agent trade-offs in auctions.",
+        "topics": [
+          "Mechanism Design and Auctions",
+          "Agency and Auctions"
+        ]
+      },
+      {
+        "id": "arxiv:2612.21919",
+        "rank": 4,
+        "title": "Social Learning on Deterministic Networks",
+        "authors": "Tohya Sugano",
+        "url": "https://arxiv.org/abs/2612.21919",
+        "source": "arxiv",
+        "why_trending": "Resolves open question on asymptotic learning in deterministic networks with bounded signals, constructing explicit networks where action revelation enables Bayesian learning.",
+        "topics": [
+          "Social Learning and Networks",
+          "Information Aggregation"
+        ]
+      },
+      {
+        "id": "arxiv:2612.22446",
+        "rank": 5,
+        "title": "Robust Full Surplus Extraction",
+        "authors": "Wenhao Li",
+        "url": "https://arxiv.org/abs/2612.22446",
+        "source": "arxiv",
+        "why_trending": "Shows robust monopoly pricing can extract near-full surplus when contracting with welfare-aware agents, with surprising non-learning incentives.",
+        "topics": [
+          "Mechanism Design and Pricing",
+          "Robust Mechanism Design"
+        ]
+      }
+    ]
+  },
+  "topics": [
+    {
+      "name": "Generative Models and Representation Learning",
+      "paper_ids": [
+        "arxiv:2612.23671",
+        "arxiv:2612.23747",
+        "arxiv:2612.23758",
+        "arxiv:2612.23719"
+      ],
+      "summary": "Advances in autoencoders, diffusion models, and score-based methods for learning structured representations. Papers address invariance constraints, Lévy dynamics, quantization-aware generation, and protein structure tokenization."
+    },
+    {
+      "name": "Time-Series Foundation Models and Physical Systems",
+      "paper_ids": [
+        "arxiv:2612.23735",
+        "arxiv:2612.23696",
+        "arxiv:2612.23754"
+      ],
+      "summary": "Foundation models and specialized methods for capturing temporal dynamics in industrial and economic systems, including regime detection, non-autonomous identification, and panel VAR estimation with heterogeneity."
+    },
+    {
+      "name": "AI Safety and Adversarial Robustness",
+      "paper_ids": [
+        "arxiv:2612.23707",
+        "arxiv:2612.23740",
+        "arxiv:2612.23755"
+      ],
+      "summary": "Methods for hardening LLM agents against multi-turn attacks, detecting false discoveries in automated science, and synthesizing adversarial environments for learning robust behaviors."
+    },
+    {
+      "name": "Physics-Informed ML and Operator Learning",
+      "paper_ids": [
+        "arxiv:2612.23744",
+        "arxiv:2612.23778",
+        "arxiv:2612.23717"
+      ],
+      "summary": "Deep operator networks and physics-informed learning for option pricing, aerodynamic design, and sports analytics, embedding domain structure to improve sample efficiency and accuracy."
+    },
+    {
+      "name": "Neural Factor Models and Interpretability",
+      "paper_ids": [
+        "arxiv:2612.23417",
+        "arxiv:2612.21541",
+        "arxiv:2612.17923",
+        "arxiv:2612.20338"
+      ],
+      "summary": "Modern neural architectures for financial prediction with emphasis on interpretable representations, model selection trade-offs, language-grounded factors, and ethical auditing in insurance AI."
+    },
+    {
+      "name": "Volatility and Surface Dynamics",
+      "paper_ids": [
+        "arxiv:2612.21344",
+        "arxiv:2612.21867",
+        "arxiv:2612.20289"
+      ],
+      "summary": "Advanced methods for forecasting implied volatility surfaces under scheduled events, analytical smile approximations, and hyperbolic geometry interpretations of correlation and SABR dynamics."
+    },
+    {
+      "name": "Generative Models for Market Simulation and Pricing",
+      "paper_ids": [
+        "arxiv:2612.19711",
+        "arxiv:2612.20293",
+        "arxiv:2612.19691",
+        "arxiv:2612.21695"
+      ],
+      "summary": "Flow matching, tensor trains, and spectral methods for realistic limit order book simulation, autocallable pricing, Asian option valuation, and probabilistic mid-price forecasting."
+    },
+    {
+      "name": "Labor Markets, Mechanism Design, and Social Learning",
+      "paper_ids": [
+        "arxiv:2612.21356",
+        "arxiv:2612.21464",
+        "arxiv:2612.21919",
+        "arxiv:2612.22446",
+        "arxiv:2612.21272"
+      ],
+      "summary": "Analysis of wage determination and rent-sharing with corrected econometrics, delegated bidding under moral hazard, deterministic social learning networks, and robust mechanism design with welfare concerns."
+    },
+    {
+      "name": "Wealth Dynamics, Inequality, and Calibration Methods",
+      "paper_ids": [
+        "arxiv:2612.22804",
+        "arxiv:2612.22043",
+        "arxiv:2612.21755"
+      ],
+      "summary": "Calibration and estimation methods for modeling wealth inequality over decades, panel models with grouped heterogeneity, and network-regularized Bayesian autoregressions."
+    },
+    {
+      "name": "Anomaly Detection, Fraud, and Practical Applications",
+      "paper_ids": [
+        "arxiv:2612.23676",
+        "arxiv:2612.23208",
+        "arxiv:2612.23520"
+      ],
+      "summary": "Unsupervised and practical ML systems for financial crime detection, fraud review optimization, and threshold modeling with Bayesian inference under production constraints."
+    }
+  ]
+}
