@@ -167,7 +167,7 @@ Sist oppdatert **`r format(last_scrape, "%d %b %Y")`**
 
 ---
 
-## Hus til Salgs: Røa, Holmenkollen og Resten av Oslo
+## Hus til Salgs: Utvalgte Områder og Resten av Oslo
 
 *Rekkehus, eneboliger og tomannsboliger mellom 7,5 og 11 millioner kroner, inkludert omkostninger og fellesgjeld.*
 
@@ -176,8 +176,24 @@ Sist oppdatert **`r format(last_scrape, "%d %b %Y")`**
 HOUSE_TYPES <- c("Enebolig", "Rekkehus", "Tomannsbolig")
 HOUSE_PRICE <- c(7.5e6, 11e6)
 HOUSE_NEAR  <- 11.5e6   # favourite areas only: shown, but marked as over the limit
-# finn.no files Holmenkollen, Voksenkollen and Slemdal under Vinderen or Røa.
-WEST_AREAS  <- c("Røa", "Vinderen")
+# The areas shown first. "areas" are finn.no's own names (Holmenkollen, Voksenkollen
+# and Slemdal are filed under Vinderen or Røa); "title" catches ads that finn.no
+# files elsewhere but that name the area at the start of a part of the title.
+FAVOURITES <- list(
+  "Røa, Holmenkollen og Vinderen" = list(areas = c("Røa", "Vinderen"),    title = "røa|holmenkoll|voksen"),
+  "Grefsen og Kjelsås"            = list(areas = "Grefsen - Kjelsås",     title = "grefsen|kjelsås"),
+  "Ekeberg og Bekkelaget"         = list(areas = "Ekeberg - Bekkelaget",  title = "ekeberg|bekkelag")
+)
+favourite_of <- function(area, title) {
+  out <- rep(NA_character_, length(area))
+  for (nm in names(FAVOURITES)) {
+    hit <- area %in% FAVOURITES[[nm]]$areas |
+      str_detect(coalesce(title, ""), regex(paste0("(^|[-–|/])\\W*(", FAVOURITES[[nm]]$title, ")"),
+                                            ignore_case = TRUE))
+    out[is.na(out) & hit] <- nm
+  }
+  out
+}
 
 all_houses <- df |>
   filter(property_type %in% HOUSE_TYPES, !is.na(price), is.na(size_sqm) | size_sqm > 40)
@@ -198,8 +214,7 @@ houses <- all_houses |>
                        neighborhood, "Andre områder"),
     vs_expected = if (is.null(house_fit)) NA_real_ else
       price / exp(predict(house_fit, pick(everything()))) - 1,
-    west = neighborhood %in% WEST_AREAS |
-      str_detect(coalesce(title, ""), regex("^\\W*(røa|holmenkoll|voksen)", ignore_case = TRUE))
+    favourite = favourite_of(neighborhood, title)
   )
 
 house_table <- function(d) {
@@ -252,10 +267,10 @@ house_table <- function(d) {
   dt
 }
 
-houses_near  <- houses |> filter(west, price > HOUSE_PRICE[2])
+houses_near  <- houses |> filter(!is.na(favourite), price > HOUSE_PRICE[2])
 houses       <- houses |> filter(price <= HOUSE_PRICE[2])
-houses_west  <- houses |> filter(west)
-houses_other <- houses |> filter(!west)
+houses_fav   <- houses |> filter(!is.na(favourite))
+houses_other <- houses |> filter(is.na(favourite))
 
 # One card per house. Styled by .home-* in assets/styles.scss.
 house_cards <- function(d) {
@@ -304,23 +319,19 @@ house_cards <- function(d) {
 stale_n <- sum(houses$checked_date < last_scrape - 14, na.rm = TRUE)
 ```
 
-**`r nrow(houses)` hus** i prisklassen: **`r nrow(houses_west)`** i Røa/Holmenkollen-området og **`r nrow(houses_other)`** ellers i Oslo. `r if (stale_n > 0) paste0("**", stale_n, " av dem er ikke sjekket på over to uker** og kan være solgt — se «Sist sjekket».")`
+**`r nrow(houses)` hus** i prisklassen: **`r nrow(houses_fav)`** i de utvalgte områdene og **`r nrow(houses_other)`** ellers i Oslo. `r if (stale_n > 0) paste0("**", stale_n, " av dem er ikke sjekket på over to uker** og kan være solgt — se «Sist sjekket».")`
 
-### Røa, Holmenkollen og Vinderen
-
-```{r houses-west}
-if (nrow(houses_west) > 0) {
-  house_cards(houses_west)
-} else {
-  cat("Ingen hus under 11 millioner her akkurat nå.\n")
-}
-```
-
-```{r houses-near}
-if (nrow(houses_near) > 0) {
-  cat("\n**Rett over grensen.** Totalprisen er over 11 millioner, ofte bare på grunn av omkostningene. ",
-      "Her kan det være rom for å by lavere.\n\n")
-  house_cards(houses_near)
+```{r houses-favourites}
+for (nm in names(FAVOURITES)) {
+  inside <- houses_fav  |> filter(favourite == nm)
+  near   <- houses_near |> filter(favourite == nm)
+  cat("\n\n### ", nm, "\n\n", sep = "")
+  if (nrow(inside) > 0) cat(house_cards(inside), "\n\n") else
+    cat("Ingen hus under 11 millioner her akkurat nå.\n\n")
+  if (nrow(near) > 0) {
+    cat("**Rett over grensen.** Totalprisen er over 11 millioner, ofte bare på grunn av omkostningene.\n\n")
+    cat(house_cards(near), "\n\n")
+  }
 }
 ```
 
@@ -356,6 +367,74 @@ house_table(houses_other)
 
 **m²** er samlet bruksareal (BRA), som kan inkludere kjeller og bod. Nybyggprosjekter uten oppgitt areal står uten m² og sammenligning.
 :::
+
+---
+
+## Oslo på Kartet
+
+*Boliger som er til salgs nå. Oransje er husene i prisklassen over, blått er alt annet: jo mørkere, jo dyrere per m². Hold over en prikk for pris, klikk for detaljer, og slå lag av og på øverst til høyre.*
+
+```{r map}
+map_df <- df |>
+  filter(status == "active", !is.na(price), between(lat, 59.5, 60.2), between(lon, 10.3, 11.2))
+
+if (nrow(map_df) == 0) {
+  cat("> Kartet vises når boligene har fått koordinater.\n")
+} else {
+  esc    <- function(x) htmltools::htmlEscape(x, attribute = TRUE)
+  mill   <- function(x) paste0(number(x / 1e6, 0.01, decimal.mark = ","), " mill.")
+  # Five groups with equally many homes in each
+  BLUES  <- c("#84b9f3", "#519ced", "#2370cd", "#1757ac", "#0e3d7e")
+  breaks <- round(unname(quantile(map_df$price_sqm, 1:4 / 5, na.rm = TRUE)), -3)
+
+  map_df <- map_df |>
+    mutate(
+      layer  = case_when(finn_id %in% c(houses$finn_id, houses_near$finn_id) ~ "Hus i prisklassen",
+                         property_type %in% HOUSE_TYPES                      ~ "Andre hus",
+                         TRUE                                                ~ "Leiligheter"),
+      colour = coalesce(BLUES[findInterval(price_sqm, breaks) + 1], "#9a9a9a"),
+      facts  = paste0(mill(price), if_else(is.na(size_sqm), "", paste0(" · ", round(size_sqm), " m²"))),
+      popup  = paste0(
+        "<strong>", facts, "</strong><br>",
+        "<a href='", esc(url), "' target='_blank' rel='noopener'>", esc(str_trunc(coalesce(title, "Vis annonse"), 90)), "</a><br>",
+        esc(coalesce(address, "")),
+        if_else(is.na(price_sqm), "", paste0("<br>", number(price_sqm, 1, big.mark = " "), " kr/m²")),
+        if_else(is.na(bedrooms), "", paste0(" · ", bedrooms, " soverom")),
+        if_else(is.na(year_built), "", paste0(" · bygget ", year_built))),
+      # Homes in the same building share one address; spread them a few metres
+      n_same = ave(seq_along(lat), lat, lon, FUN = seq_along) - 1,
+      lat    = lat + 0.00009 * sqrt(n_same) * sin(n_same * 2.4),
+      lon    = lon + 0.00018 * sqrt(n_same) * cos(n_same * 2.4)
+    )
+
+  m_out <- leaflet(options = leafletOptions(preferCanvas = TRUE), height = 620) |>
+    addProviderTiles(providers$CartoDB.Positron) |>
+    setView(lng = 10.785, lat = 59.915, zoom = 11)
+  # Open on the houses in the price range, wherever in Oslo they are
+  own <- map_df[map_df$layer == "Hus i prisklassen", ]
+  if (nrow(own) > 1)
+    m_out <- fitBounds(m_out, min(own$lon), min(own$lat), max(own$lon), max(own$lat))
+  for (g in c("Leiligheter", "Andre hus", "Hus i prisklassen")) {
+    d    <- map_df[map_df$layer == g, ]
+    mine <- g == "Hus i prisklassen"
+    if (nrow(d) > 0) m_out <- m_out |>
+      addCircleMarkers(
+        data = d, lng = ~lon, lat = ~lat, group = g,
+        radius = if (mine) 8 else 4, weight = if (mine) 2 else 1,
+        color = "#ffffff", opacity = 1,
+        fillColor = if (mine) "#f47230" else ~colour, fillOpacity = if (mine) 1 else 0.85,
+        label = ~facts, popup = ~popup)
+  }
+  k <- round(breaks / 1000)
+  m_out |>
+    addLayersControl(overlayGroups = c("Hus i prisklassen", "Andre hus", "Leiligheter"),
+                     options = layersControlOptions(collapsed = FALSE)) |>
+    addLegend("bottomright", opacity = 1, title = "Tusen kr per m²",
+              colors = c("#f47230", BLUES, "#9a9a9a"),
+              labels = c("Hus i prisklassen", paste0("Under ", k[1]), paste0(k[1], "–", k[2]),
+                         paste0(k[2], "–", k[3]), paste0(k[3], "–", k[4]), paste0("Over ", k[4]), "Ukjent størrelse"))
+}
+```
 
 ---
 
@@ -657,156 +736,6 @@ ggplot(dens_df, aes(x = price_sqm / 1000)) +
        title = "Fordeling av pris per m²: median vs gjennomsnitt",
        subtitle = subtitle_txt) +
   theme_minimal(base_size = 13)
-```
-
----
-
-## Oslo på Kartet
-
-*Boblestørrelse = prisantydning. Farge = bydel. Klikk en boble for å åpne annonsen.*
-
-```{r map}
-# Neighbourhood string → official Oslo bydel
-BYDEL_LOOKUP <- c(
-  "Frogner"           = "Frogner",
-  "Grünerløkka"       = "Grünerløkka",
-  "Sagene"            = "Sagene",
-  "Gamle Oslo"        = "Gamle Oslo",
-  "St. Hanshaugen"    = "St. Hanshaugen",
-  "Nordstrand"        = "Nordstrand",
-  "Østensjø"          = "Østensjø",
-  "Alna"              = "Alna",
-  "Bjerke"            = "Bjerke",
-  "Grorud"            = "Grorud",
-  "Stovner"           = "Stovner",
-  "Søndre Nordstrand" = "Søndre Nordstrand",
-  "Ullern"            = "Ullern",
-  "Vestre Aker"       = "Vestre Aker",
-  "Nordre Aker"       = "Nordre Aker",
-  "Sentrum"           = "Sentrum",
-  "Majorstuen"        = "Frogner",
-  "Vålerenga"         = "Gamle Oslo",
-  "Tøyen"             = "Gamle Oslo",
-  "Grønland"          = "Gamle Oslo",
-  "Kampen"            = "Gamle Oslo",
-  "Torshov"           = "Sagene",
-  "Iladalen"          = "Sagene",
-  "Sandaker"          = "Sagene",
-  "Bislett"           = "St. Hanshaugen",
-  "Adamstuen"         = "St. Hanshaugen",
-  "Sinsen"            = "Nordre Aker",
-  "Grefsen"           = "Nordre Aker",
-  "Storo"             = "Nordre Aker",
-  "Nydalen"           = "Nordre Aker",
-  "Kjelsås"           = "Nordre Aker",
-  "Nordberg"          = "Nordre Aker",
-  "Skøyen"            = "Ullern",
-  "Bestum"            = "Ullern",
-  "Røa"               = "Vestre Aker",
-  "Vinderen"          = "Vestre Aker",
-  "Slemdal"           = "Vestre Aker",
-  "Smestad"           = "Vestre Aker",
-  "Hovseter"          = "Vestre Aker",
-  "Holmlia"           = "Søndre Nordstrand",
-  "Mortensrud"        = "Søndre Nordstrand",
-  "Bjørndal"          = "Søndre Nordstrand",
-  "Lambertseter"      = "Østensjø",
-  "Bøler"             = "Østensjø",
-  "Manglerud"         = "Østensjø",
-  "Godlia"            = "Østensjø",
-  "Oppsal"            = "Østensjø",
-  "Romsås"            = "Grorud",
-  "Ammerud"           = "Grorud",
-  "Rødtvet"           = "Grorud",
-  "Furuset"           = "Alna",
-  "Helsfyr"           = "Alna",
-  "Teisen"            = "Alna",
-  "Hellerud"          = "Alna",
-  "Bekkelaget"        = "Nordstrand",
-  "Ljan"              = "Nordstrand",
-  "Ekeberg"           = "Nordstrand",
-  # finn.no's own area names
-  "Grünerløkka - Sofienberg" = "Grünerløkka",
-  "Sagene - Torshov"         = "Sagene",
-  "Uranienborg - Majorstuen" = "Frogner",
-  "Bygdøy - Frogner"         = "Frogner",
-  "St.Hanshaugen - Ullevål"  = "St. Hanshaugen",
-  "Helsfyr - Sinsen"         = "Bjerke / Alna",
-  "Grefsen - Kjelsås"        = "Nordre Aker",
-  "Sogn"                     = "Nordre Aker",
-  "Ekeberg - Bekkelaget"     = "Nordstrand",
-  "Marka"                    = "Marka"
-)
-
-map_df <- df |>
-  filter(!is.na(lat), !is.na(lon),
-         lat > 59.5, lat < 60.2,
-         lon > 10.3, lon < 11.2,
-         !is.na(price))
-
-if (nrow(map_df) == 0) {
-  cat("> Kartet vises når geokoding har kjørt (skjer automatisk etter hvert klassifiseringssteg).\n")
-} else {
-  map_df <- map_df |>
-    mutate(
-      bydel = {
-        b <- BYDEL_LOOKUP[coalesce(neighborhood, "")]
-        ifelse(is.na(b), "Ukjent", unname(b))
-      },
-      radius  = pmin(pmax(log(price / 1e6) * 5, 4), 22),
-      cat_hex = coalesce(CAT_COLORS[category], "#BBBBBB"),
-      popup_txt = paste0(
-        "<b><a href='", url, "' target='_blank'>", title, "</a></b><br>",
-        "<b>", ifelse(!is.na(price), paste0(format(price, big.mark = " "), " NOK"), "—"), "</b>",
-        ifelse(!is.na(size_sqm), paste0(" · ", size_sqm, " m²"), ""),
-        ifelse(!is.na(rooms),    paste0(" · ", rooms, " rom"), ""), "<br>",
-        ifelse(!is.na(address),  paste0(address, "<br>"), ""),
-        ifelse(!is.na(neighborhood) & neighborhood != "",
-               paste0("<i>", neighborhood, " (", bydel, ")</i><br>"), ""),
-        "<span style='background:", cat_hex, ";color:#fff;padding:2px 6px;border-radius:3px;font-size:0.8em'>",
-        category, "</span>"
-      )
-    )
-
-  # Colour palette keyed on bydeler present in the data
-  present_bydeler <- sort(unique(map_df$bydel))
-  n_bd <- length(present_bydeler)
-  bd_raw <- if (n_bd <= 12) {
-    MetBrewer::met.brewer("Cassatt2", max(n_bd, 2L))
-  } else {
-    colorRampPalette(MetBrewer::met.brewer("Cassatt2", 12L))(n_bd)
-  }
-  BYDEL_COLORS <- setNames(as.character(bd_raw), present_bydeler)
-  BYDEL_COLORS["Ukjent"] <- "#BBBBBB"
-
-  map_df <- map_df |>
-    mutate(col_hex = coalesce(BYDEL_COLORS[bydel], "#BBBBBB"))
-
-  leg_bydeler <- present_bydeler[present_bydeler != "Ukjent"]
-  if (any(map_df$bydel == "Ukjent")) leg_bydeler <- c(leg_bydeler, "Ukjent")
-
-  leaflet(map_df) |>
-    addProviderTiles(providers$CartoDB.Positron) |>
-    setView(lng = 10.757, lat = 59.913, zoom = 11) |>
-    addCircleMarkers(
-      lng         = ~lon,
-      lat         = ~lat,
-      radius      = ~radius,
-      color       = ~col_hex,
-      fillColor   = ~col_hex,
-      fillOpacity = 0.65,
-      weight      = 1,
-      opacity     = 0.9,
-      popup       = ~popup_txt
-    ) |>
-    addLegend(
-      position = "bottomright",
-      colors   = BYDEL_COLORS[leg_bydeler],
-      labels   = leg_bydeler,
-      title    = "Bydel",
-      opacity  = 0.8
-    )
-}
 ```
 
 ---

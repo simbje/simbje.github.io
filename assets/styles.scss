@@ -345,3 +345,10 @@ $footer-bg: $light-gray;
     .reno-name { grid-column: 1 / -1; }
   }
 }
+
+// Keep the map legend from covering a phone-sized map
+@media (max-width: 600px) {
+  .leaflet-container .info.legend,
+  .leaflet-container .leaflet-control-layers { font-size: 0.68rem; line-height: 1.2; }
+  .leaflet-container .info.legend i { width: 12px; height: 12px; }
+}
