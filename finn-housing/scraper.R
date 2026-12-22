@@ -44,7 +44,7 @@ HOUSE_SEARCH_URL <- paste0(
   BASE_SEARCH_URL,
   "&property_type=1&property_type=2&property_type=4",
   # finn.no filters on asking price, we on total price (a few percent higher)
-  "&price_from=", HOUSE_PRICE_MIN - 400000L, "&price_to=", HOUSE_PRICE_MAX
+  "&price_from=", HOUSE_PRICE_MIN - 400000L, "&price_to=", HOUSE_PRICE_NEAR
 )
 HOUSE_MAX_PAGES <- 6L
 
@@ -603,7 +603,7 @@ collect_search <- function(base_url, max_pages, stop_when_seen) {
 # Houses first, so they are secured if finn.no cuts us off later in the run.
 # Every page is read, also when all ads are known: showing up here is what
 # confirms that a house is still for sale.
-message("Søk 1: hus ", HOUSE_PRICE_MIN / 1e6, "–", HOUSE_PRICE_MAX / 1e6, " M NOK")
+message("Søk 1: hus ", HOUSE_PRICE_MIN / 1e6, "–", HOUSE_PRICE_NEAR / 1e6, " M NOK")
 collect_search(HOUSE_SEARCH_URL, HOUSE_MAX_PAGES, stop_when_seen = FALSE)
 message("Søk 2: alle boliger")
 collect_search(BASE_SEARCH_URL, MAX_PAGES, stop_when_seen = TRUE)

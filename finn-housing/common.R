@@ -10,14 +10,17 @@ HOUSING_DIR <- if (length(.file) > 0) dirname(normalizePath(.file[1])) else norm
 DB_PATH  <- file.path(HOUSING_DIR, "data", "finn_housing.db")
 CSV_PATH <- file.path(HOUSING_DIR, "data", "listings_export.csv")
 
-# ── The house search: rekkehus / enebolig / tomannsbolig, 7.5–12 M NOK ────────
+# ── The house search: rekkehus / enebolig / tomannsbolig, 7.5–11 M NOK ────────
 # index.qmd has the same limits for its house section; change both together.
 HOUSE_TYPES     <- c("Enebolig", "Rekkehus", "Tomannsbolig")
 HOUSE_PRICE_MIN <- 7500000L
-HOUSE_PRICE_MAX <- 12000000L
+HOUSE_PRICE_MAX <- 11000000L
+# Total price includes fees (about 2.5 %), so a house listed at 10.99 M costs
+# 11.27 M. Those are still collected; the page shows them as just over the limit.
+HOUSE_PRICE_NEAR <- 11500000L
 HOUSE_SQL <- paste0(
   "(property_type IN ('", paste(HOUSE_TYPES, collapse = "','"), "')",
-  " AND price BETWEEN ", HOUSE_PRICE_MIN, " AND ", HOUSE_PRICE_MAX, ")"
+  " AND price BETWEEN ", HOUSE_PRICE_MIN, " AND ", HOUSE_PRICE_NEAR, ")"
 )
 
 EXPORT_COLS <- c(
@@ -55,6 +58,53 @@ with_retry <- function(fn, max_attempts = 3L, base_wait = 2) {
 # ("1/30") and loan teaser ("Pris på lån: ...") used to be stored as such.
 is_junk_description <- function(x) {
   is.na(x) | nchar(trimws(x)) < 60 | grepl("^\\s*\\d+\\s*/\\s*\\d+\\s*$", x)
+}
+
+# ── What the ad says about renovation and features ────────────────────────────
+# Read from title + ad text with plain rules, so it costs nothing. The page uses
+# it to estimate what each feature is worth. "Recent" = within RECENT_YEARS of
+# when the ad was collected; an undated "nytt kjøkken" counts as recent.
+RECENT_YEARS <- 6L
+
+text_features <- function(title, description, scraped_at) {
+  t <- tolower(paste0(ifelse(is.na(title), "", title), " | ",
+                      ifelse(is.na(description), "", description)))
+  now <- as.integer(substr(scraped_at, 1, 4))
+  has <- function(p) as.integer(grepl(p, t, perl = TRUE))
+
+  # Years mentioned in the same clause as the room, newest one counts. Plans
+  # ("skal pusses opp i 2027") lie in the future and are ignored.
+  renovated <- function(room) {
+    yr  <- "((?:19|20)\\d\\d)"
+    gap <- "(?:(?!\\s[-–•]\\s?)[^.|!?;\\n•]){0,45}?"
+    hits <- function(p) lapply(regmatches(t, gregexpr(p, t, perl = TRUE)), function(m)
+      as.integer(unlist(regmatches(m, gregexpr("(?:19|20)\\d\\d", m, perl = TRUE)))))
+    years <- Map(c, hits(paste0(room, gap, yr)),
+                 hits(paste0(yr, "(?:(?!\\s[-–•]\\s?)[^.|!?;,\\n•]){0,15}?", room)))
+    newest <- mapply(function(y, n) {
+      y <- y[y >= 1990 & y <= n]
+      if (length(y)) max(y) else NA_integer_
+    }, years, now)
+    undated <- grepl(paste0("\\b(nytt|helt nytt|nyoppusset|nyrenovert|nyoppført|totaloppusset|",
+                            "totalrenovert|rehabilitert)\\s(og\\s)?([\\w-]+\\s){0,2}", room), t, perl = TRUE)
+    as.integer(ifelse(is.na(newest), undated, newest >= now - RECENT_YEARS))
+  }
+
+  data.frame(
+    has_text    = as.integer(!is.na(description)),
+    new_bath    = renovated("\\b(?:bad|badet|baderom|baderommet|flislagt bad)\\b"),
+    new_kitchen = renovated("(?:[\\w-]*kjøkken(?:et|innredning)?)\\b"),
+    # Everything done at once. Not the building being rehabilitated.
+    full_reno   = has("totaloppusset|totalrenovert|totalrehabilitert|nyoppusset (leilighet|\\d|bolig|og)|gjennomgående oppusset|(leiligheten|boligen) (er|ble|har blitt) (totalt |fullstendig |nylig |gjennomgående |betydelig )?(pusset opp|oppusset|renovert)|oppusset i 20[12]\\d"),
+    needs_work  = has("oppussingsobjekt|moderniseringsbehov|oppussingsbehov|oppgraderingsbehov|oppgraderingspotensial|renoveringsobjekt|behov for (noe )?(oppussing|modernisering|oppgradering|renovering)|må (påregnes|påberegnes)[^.]{0,30}(oppussing|modernisering|oppgradering)|(oppussing|modernisering|oppgradering)[^.]{0,20}må påregnes"),
+    elevator    = as.integer(grepl("\\bheis(en)?\\b", t, perl = TRUE) &
+                             !grepl("(ikke|ingen|uten|mangler) heis", t, perl = TRUE)),
+    balcony     = as.integer(grepl("balkong|terrasse|altan|veranda", gsub("felles\\s?(tak)?terrasse\\w*|mulighet\\w* for (\\w+ )?balkong|fransk balkong", "", t, perl = TRUE))),
+    fireplace   = as.integer(grepl("\\bpeis(en|ovn)?\\b|vedovn|ildsted", gsub("(mulighet\\w* for|ikke|uten) (\\w+ )?(peis|vedovn|ildsted)\\w*", "", t, perl = TRUE), perl = TRUE)),
+    parking     = has("garasjeplass|garasje\\b|parkeringsplass|biloppstillingsplass|p-plass"),
+    top_floor   = has("toppleilighet|toppetasje|øverste etasje|loftsleilighet"),
+    view        = has("\\butsikt|fjordutsikt|sjøutsikt|panoramautsikt")
+  )
 }
 
 # ── Schema + migrations ───────────────────────────────────────────────────────
@@ -118,7 +168,10 @@ migrate_db <- function(con) {
 
 export_snapshot <- function(con) {
   snap <- dbGetQuery(con, paste0("SELECT ", paste(EXPORT_COLS, collapse = ", "),
-                                 " FROM listings ORDER BY scraped_at DESC, finn_id"))
+                                 ", description FROM listings ORDER BY scraped_at DESC, finn_id"))
+  # The features go to the page, the long ad texts do not.
+  snap <- cbind(snap[EXPORT_COLS],
+                text_features(snap$title, snap$description, snap$scraped_at))
   write.csv(snap, CSV_PATH, row.names = FALSE, fileEncoding = "UTF-8")
   message("CSV skrevet: ", nrow(snap), " annonser, ",
           sum(!is.na(snap$category)), " klassifisert.")

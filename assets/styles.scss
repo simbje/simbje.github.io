@@ -211,3 +211,137 @@ $footer-bg: $light-gray;
   .cv-entry { grid-template-columns: 1fr; }
 
 }
+
+// House cards on the Oslo housing page
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 1rem;
+  margin: 1rem 0 2rem;
+}
+
+.home-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.1rem 1.2rem;
+  background: white;
+  border: 1px solid #e1e5ea;
+  border-radius: 12px;
+  color: #212529;
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+
+  &:hover, &:focus-visible {
+    color: #212529;
+    border-color: #0f3460;
+    box-shadow: 0 6px 20px rgba(15, 52, 96, 0.12);
+  }
+
+  .home-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .home-area { font-size: 0.8rem; color: #5b6570; }
+  .home-deal {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.15rem 0.55rem;
+    border-radius: 1rem;
+    background: #eef1f4;
+    color: #495057;
+    &.is-good { background: #dff3e4; color: #14602a; }
+    &.is-high { background: #fbe4e4; color: #96212c; }
+  }
+  .home-price {
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.2;
+    color: #0f3460;
+    small { font-size: 0.9rem; font-weight: 500; }
+  }
+  .home-title { overflow-wrap: anywhere; font-size: 0.9rem; font-weight: 600; line-height: 1.35; }
+  .home-address { font-size: 0.82rem; color: #5b6570; }
+  .home-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.85rem;
+    margin-top: auto;
+    padding-top: 0.7rem;
+  }
+  .home-fact {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+    strong { font-size: 1rem; }
+    span { font-size: 0.72rem; color: #5b6570; }
+  }
+  .home-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    span {
+      font-size: 0.72rem;
+      padding: 0.12rem 0.5rem;
+      border-radius: 6px;
+      background: #eef1f4;
+      color: #495057;
+    }
+    .is-over { background: #fff0d6; color: #7a4b00; }
+    .is-cut { background: #dff3e4; color: #14602a; }
+  }
+}
+
+// "What is worth renovating" calculator on the Oslo housing page
+.reno-calc {
+  border: 1px solid #e1e5ea;
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem;
+  margin: 1rem 0 1.5rem;
+
+  .reno-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding-bottom: 1rem;
+    label { font-size: 0.82rem; color: #5b6570; display: flex; flex-direction: column; gap: 0.25rem; }
+    input {
+      width: 10.5rem;
+      padding: 0.4rem 0.6rem;
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: #212529;
+      border: 1px solid #b9c0c8;
+      border-radius: 8px;
+    }
+    #reno-size { width: 6.5rem; }
+  }
+  .reno-row {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr 1fr;
+    gap: 0.5rem 1rem;
+    padding: 0.9rem 0;
+    border-top: 1px solid #e9ecef;
+    line-height: 1.3;
+    > div { display: flex; flex-direction: column; }
+    div > span:not(.reno-verdict), small { font-size: 0.75rem; color: #5b6570; }
+    .reno-name { font-weight: 600; align-items: flex-start; gap: 0.35rem; }
+    strong { font-variant-numeric: tabular-nums; }
+  }
+  .reno-verdict {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.15rem 0.55rem;
+    border-radius: 1rem;
+    &.yes { background: #dff3e4; color: #14602a; }
+    &.maybe { background: #fff0d6; color: #7a4b00; }
+    &.no { background: #fbe4e4; color: #96212c; }
+  }
+  @media (max-width: 600px) {
+    .reno-row { grid-template-columns: repeat(3, 1fr); }
+    .reno-name { grid-column: 1 / -1; }
+  }
+}
