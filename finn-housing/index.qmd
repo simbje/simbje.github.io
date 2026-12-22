@@ -167,6 +167,54 @@ Sist oppdatert **`r format(last_scrape, "%d %b %Y")`**
 
 ---
 
+## Median vs Gjennomsnitt: Pris per m²
+
+::: {.callout-note appearance="minimal"}
+Boligpriser per kvadratmeter er typisk høyreskjevt fordelt — noen få svært dyre boliger drar **gjennomsnittet** oppover uten å påvirke **medianen**. Diagrammet under viser fordelingen av pris/m² og sammenligner de to målene, slik at du ser hvilken som er mest representativ for en typisk bolig.
+:::
+
+```{r price-context}
+typical <- function(types) {
+  d <- df |> filter(property_type %in% types, !is.na(price_sqm), between(price_sqm, 10000, 250000))
+  paste0("**", round(median(d$price_sqm) / 1000), " 000 kr per m²** (", number(median(d$price) / 1e6, 0.1, decimal.mark = ","),
+         " millioner for ", round(median(d$size_sqm)), " m²)")
+}
+cat("En typisk leilighet i Oslo ligger ute for ", typical("Leilighet"), ", og et typisk hus for ",
+    typical(c("Enebolig", "Rekkehus", "Tomannsbolig")), ".\n", sep = "")
+```
+
+```{r psqm-density, fig.height=4, fig.width=9}
+dens_df <- classified |>
+  filter(!is.na(price_sqm), price_sqm > 10000, price_sqm < 250000)
+
+med_val  <- median(dens_df$price_sqm)
+mean_val <- mean(dens_df$price_sqm)
+# Label positions: median label left-of-line, mean label right-of-line
+med_hjust  <- if (mean_val > med_val) 1.08 else -0.08
+mean_hjust <- if (mean_val > med_val) -0.08 else 1.08
+
+ggplot(dens_df, aes(x = price_sqm / 1000)) +
+  geom_density(fill = "#A8DADC", colour = "#457B9D", alpha = 0.6, linewidth = 0.8) +
+  geom_vline(xintercept = med_val  / 1000, colour = "#2A9D8F", linewidth = 1.1) +
+  geom_vline(xintercept = mean_val / 1000, colour = "#C0392B", linewidth = 1.1, linetype = "dashed") +
+  annotate("label",
+           x = med_val / 1000, y = Inf, vjust = 1.5, hjust = med_hjust,
+           label = paste0("Median\n", round(med_val / 1000, 0), " 000 kr"),
+           colour = "#2A9D8F", fill = "white", size = 3.2, label.size = 0.3) +
+  annotate("label",
+           x = mean_val / 1000, y = Inf, vjust = 1.5, hjust = mean_hjust,
+           label = paste0("Gjennomsnitt\n", round(mean_val / 1000, 0), " 000 kr"),
+           colour = "#C0392B", fill = "white", size = 3.2, label.size = 0.3) +
+  scale_x_continuous(labels = label_number(accuracy = 1)) +
+  scale_y_continuous(labels = NULL, expand = expansion(mult = c(0, 0.35))) +
+  labs(x = "Tusen kroner per m²", y = "Andel boliger",
+       title = "Fordeling av pris per m²: median vs gjennomsnitt",
+       subtitle = "Alle boligtyper samlet") +
+  theme_minimal(base_size = 13)
+```
+
+---
+
 ## Hus til Salgs: Utvalgte Områder og Resten av Oslo
 
 *Rekkehus, eneboliger og tomannsboliger mellom 7,5 og 11 millioner kroner, inkludert omkostninger og fellesgjeld.*
@@ -686,57 +734,6 @@ Modellen sammenligner leiligheter med samme størrelse, område og byggeperiode.
 - **Utsikt, peis og toppleilighet** henger sammen med ting modellen ikke ser. Les dem som kjennetegn ved dyrere leiligheter, ikke som ren verdi.
 - **Kostnadene er grove 2026-priser** fra prisguider for [bad](https://www.oppussingsguiden.no/pris/bad/hva-koster-nytt-bad/), [kjøkken](https://www.byggstart.no/pris/pusse-opp-kjokken), [maling](https://www.oppussingstjenester.no/priser/maler) og [gulvsliping](https://ostgulvsliping.no/tips/gulvsliping-pris-hva-koster-det-a-slipe-tregulv/). Innhent alltid egne tilbud.
 :::
-
----
-
-## Median vs Gjennomsnitt: Pris per m²
-
-::: {.callout-note appearance="minimal"}
-Boligpriser per kvadratmeter er typisk høyreskjevt fordelt — noen få svært dyre boliger drar **gjennomsnittet** oppover uten å påvirke **medianen**. Diagrammet under viser fordelingen av pris/m² og sammenligner de to målene, slik at du ser hvilken som er mest representativ for et «typisk» oppgjør.
-:::
-
-```{r psqm-density, fig.height=4, fig.width=9}
-dens_df <- classified |>
-  filter(!is.na(price_sqm), price_sqm > 10000, price_sqm < 250000)
-
-med_val  <- median(dens_df$price_sqm)
-mean_val <- mean(dens_df$price_sqm)
-cv_mean  <- round(sd(dens_df$price_sqm) / mean_val * 100, 1)
-cv_med   <- round(mad(dens_df$price_sqm) / med_val * 100, 1)
-
-better_txt <- if (cv_med < cv_mean) {
-  paste0("Median er mest representativ (MAD/median = ", cv_med, "% vs CV = ", cv_mean, "%).")
-} else {
-  paste0("Gjennomsnitt er mest stabilt her (CV = ", cv_mean, "% vs MAD/median = ", cv_med, "%).")
-}
-
-subtitle_txt <- paste0(
-  "Gjennomsnitt = ", round(mean_val / 1000, 0), "k, median = ", round(med_val / 1000, 0),
-  " k NOK/m². ", better_txt
-)
-
-# Label positions: median label left-of-line, mean label right-of-line
-med_hjust  <- if (mean_val > med_val) 1.08 else -0.08
-mean_hjust <- if (mean_val > med_val) -0.08 else 1.08
-
-ggplot(dens_df, aes(x = price_sqm / 1000)) +
-  geom_density(fill = "#A8DADC", colour = "#457B9D", alpha = 0.6, linewidth = 0.8) +
-  geom_vline(xintercept = med_val  / 1000, colour = "#2A9D8F", linewidth = 1.1) +
-  geom_vline(xintercept = mean_val / 1000, colour = "#C0392B", linewidth = 1.1, linetype = "dashed") +
-  annotate("label",
-           x = med_val / 1000, y = Inf, vjust = 1.5, hjust = med_hjust,
-           label = paste0("Median\n", round(med_val / 1000, 0), "k\nMAD/median ", cv_med, "%"),
-           colour = "#2A9D8F", fill = "white", size = 3.2, label.size = 0.3) +
-  annotate("label",
-           x = mean_val / 1000, y = Inf, vjust = 1.5, hjust = mean_hjust,
-           label = paste0("Gjennomsnitt\n", round(mean_val / 1000, 0), "k\nCV ", cv_mean, "%"),
-           colour = "#C0392B", fill = "white", size = 3.2, label.size = 0.3) +
-  scale_x_continuous(labels = label_number(suffix = "k NOK", accuracy = 1)) +
-  labs(x = "Pris per m² (1 000 NOK)", y = "Tetthet",
-       title = "Fordeling av pris per m²: median vs gjennomsnitt",
-       subtitle = subtitle_txt) +
-  theme_minimal(base_size = 13)
-```
 
 ---
 
