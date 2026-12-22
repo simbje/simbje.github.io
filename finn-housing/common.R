@@ -95,7 +95,9 @@ text_features <- function(title, description, scraped_at) {
     new_bath    = renovated("\\b(?:bad|badet|baderom|baderommet|flislagt bad)\\b"),
     new_kitchen = renovated("(?:[\\w-]*kjøkken(?:et|innredning)?)\\b"),
     # Everything done at once. Not the building being rehabilitated.
-    full_reno   = has("totaloppusset|totalrenovert|totalrehabilitert|nyoppusset (leilighet|\\d|bolig|og)|gjennomgående oppusset|(leiligheten|boligen) (er|ble|har blitt) (totalt |fullstendig |nylig |gjennomgående |betydelig )?(pusset opp|oppusset|renovert)|oppusset i 20[12]\\d"),
+    full_reno   = has("totaloppusset|totalrenovert|totalrehabilitert|nyoppusset (leilighet|\\d|bolig|og)|gjennomgående oppusset|(leiligheten|boligen) (er|ble|har blitt) (totalt |fullstendig |nylig |gjennomgående |betydelig )?(pusset opp|oppusset|renovert)|\\boppusset i 20[12]\\d"),
+    # Paint, floors and other surfaces only
+    surfaces    = has("overflateoppus|nymalt|nymalte|malt i 202\\d|nyslip|slipt i 202\\d|slipte (tre)?gulv|(ny|nytt|nye) ([\\w-]+ ){0,2}(parkett|gulv|overflater)|(parkett|gulv|overflater) (er |ble )?(fra|i|lagt i|oppgradert i|pusset opp i) 202\\d"),
     needs_work  = has("oppussingsobjekt|moderniseringsbehov|oppussingsbehov|oppgraderingsbehov|oppgraderingspotensial|renoveringsobjekt|behov for (noe )?(oppussing|modernisering|oppgradering|renovering)|må (påregnes|påberegnes)[^.]{0,30}(oppussing|modernisering|oppgradering)|(oppussing|modernisering|oppgradering)[^.]{0,20}må påregnes"),
     elevator    = as.integer(grepl("\\bheis(en)?\\b", t, perl = TRUE) &
                              !grepl("(ikke|ingen|uten|mangler) heis", t, perl = TRUE)),

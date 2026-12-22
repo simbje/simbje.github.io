@@ -64,7 +64,7 @@ raw <- raw |>
       if (!col %in% names(d)) d[[col]] <- NA_character_
     }
     for (col in c("floor", "has_balcony", "bedrooms", "plot_sqm", "size_internal",
-                  "price_first", "has_text", "new_bath", "new_kitchen", "full_reno",
+                  "price_first", "has_text", "new_bath", "new_kitchen", "full_reno", "surfaces",
                   "needs_work", "elevator", "balcony", "fireplace", "parking",
                   "top_floor", "view")) {
       if (!col %in% names(d)) d[[col]] <- NA_integer_
@@ -281,7 +281,7 @@ house_cards <- function(d) {
           if (abs(pct) < 5) "Som forventet"
           else paste0(abs(pct), "\u00a0% ", if (pct < 0) "under" else "over", " forventet"))),
       tg$div(class = "home-price", num(h$price / 1e6, 2), tg$small(" mill. kr")),
-      tg$div(class = "home-title", str_trunc(coalesce(h$title, "Vis annonse"), 95)),
+      tg$div(class = "home-title", str_replace_all(str_trunc(coalesce(h$title, "Vis annonse"), 95), "/", "/\u200b")),
       tg$div(class = "home-address", str_remove(coalesce(h$address, ""), ", Oslo$")),
       tg$div(class = "home-facts",
         fact(if (is.na(h$size_sqm)) NA else num(h$size_sqm), "m²"),
@@ -399,9 +399,10 @@ floor_eff <- lm(log(price) ~ log_sqm + I(log_sqm^2) + hood + era + month + floor
   filter(str_starts(term, "floor_grp")) |>
   mutate(floor = str_remove(term, "floor_grp"))
 
-# Renovation and features: only flats whose full ad text we have read
+# Renovation and features: only flats whose full ad text we have read, and only
+# older buildings. In a newer one the kitchen is "new" without any renovation.
 text_data <- flats |>
-  filter(has_text == 1) |>
+  filter(has_text == 1, year_built < 2010) |>
   mutate(
     reno = case_when(
       needs_work == 1                                       ~ "needs_work",
@@ -417,11 +418,18 @@ text_data <- flats |>
 HAVE_RENO <- nrow(text_data) >= 300 && all(table(text_data$reno) >= 15) && nlevels(text_data$reno) == 5
 
 if (HAVE_RENO) {
-  reno_eff <- lm(log(price) ~ log_sqm + I(log_sqm^2) + fct_lump_min(neighborhood, 8) + era +
-                   reno + floor_grp + stairs + elevator + balcony + fireplace + parking +
-                   top_floor + view, text_data) |>
+  reno_model <- function(d) lm(log(price) ~ log_sqm + I(log_sqm^2) + fct_lump_min(neighborhood, 8) +
+                                 era + reno + floor_grp + stairs + elevator + balcony + fireplace +
+                                 parking + top_floor + view, droplevels(d)) |>
     pct_effects()
-  eff <- function(name) reno_eff |> filter(term == name)
+  reno_eff <- reno_model(text_data)
+  # The same model measured from a flat that needs work. Scaled so that it, like
+  # the others, is in percent of the value in ordinary condition.
+  discount  <- 1 + reno_eff$pct[reno_eff$term == "renoneeds_work"] / 100
+  from_poor <- reno_model(mutate(text_data, reno = fct_relevel(reno, "needs_work"))) |>
+    filter(term == "renofull") |>
+    mutate(term = "poor_to_full", across(c(pct, lo, hi), \(x) x * discount))
+  reno_eff <- bind_rows(reno_eff, from_poor)
 } else {
   cat("> Det er lest for få annonsetekster til å beregne dette ennå.\n")
 }
@@ -439,29 +447,53 @@ measures <- tribble(
   ~id,       ~label,                                   ~term,         ~lo_fixed, ~hi_fixed, ~lo_sqm, ~hi_sqm,
   "bath",    "Nytt bad",                               "renobath",       250000,    400000,       0,       0,
   "kitchen", "Nytt kjøkken",                           "renokitchen",     90000,    280000,       0,       0,
-  "full",    "Bad, kjøkken, maling og gulv samlet",    "renofull",       340000,    680000,     850,    2200
+  "full",    "Bad, kjøkken, maling og gulv samlet",    "renofull",       340000,    680000,     850,    2200,
+  "poor",    "Det samme, hvis den trenger oppussing i dag", "poor_to_full", 340000, 680000,     850,    2200
 ) |>
   left_join(reno_eff, by = "term")
 
-verdict <- function(pct, lo, hi, cost_lo, cost_hi, value) {
-  gain <- value * c(pct, lo, hi) / 100
-  case_when(
-    gain[2] > cost_hi                  ~ "Ja",
-    gain[1] > (cost_lo + cost_hi) / 2  ~ "Trolig ja",
-    gain[1] > cost_lo                  ~ "Usikkert",
-    TRUE                               ~ "Neppe"
-  )
-}
+# Pays off: "yes" when the gain beats a middling cost and even its low end beats
+# a cheap job, "maybe" when only the gain itself beats a cheap job. The calculator below uses the same rule.
 measures <- measures |>
-  rowwise() |>
   mutate(cost_lo = lo_fixed + lo_sqm * MY_SIZE, cost_hi = hi_fixed + hi_sqm * MY_SIZE,
-         verdict = verdict(pct, lo, hi, cost_lo, cost_hi, default_value)) |>
-  ungroup()
+         gain = default_value * pct / 100,
+         pays = case_when(gain > (cost_lo + cost_hi) / 2 & default_value * lo / 100 > cost_lo ~ "yes", gain > cost_lo ~ "maybe", TRUE ~ "no"))
+m <- function(which) measures[measures$id == which, ]
 ```
 
-*Beregnet fra `r format(nrow(flats), big.mark = " ")` leiligheter i Oslo på `r SIZE_MIN`–`r SIZE_MAX` m². Tallene er tilpasset en leilighet på `r MY_SIZE` m².*
+*Beregnet fra leiligheter i Oslo på `r SIZE_MIN`–`r SIZE_MAX` m². Tallene er tilpasset en leilighet på `r MY_SIZE` m².*
 
 ### Lønner det seg?
+
+```{r reno-answer}
+#| eval: !expr HAVE_RENO
+say <- function(which, yes, maybe, no) switch(m(which)$pays, yes = yes, maybe = maybe, no = no)
+money <- function(which) paste0("ca. ", kr(m(which)$gain), " kr i høyere pris, mot ", kr(m(which)$cost_lo), "–",
+                                kr(m(which)$cost_hi), " kr i kostnad")
+unsure <- function(which) if (m(which)$lo < 0) " Anslaget er usikkert og kan være null." else ""
+first  <- floor_eff[floor_eff$floor == "1", ]
+top    <- floor_eff[floor_eff$floor == "5", ]
+cat(
+  "**Kort svar for en leilighet på ", MY_SIZE, " m² verdt rundt ", number(default_value / 1e6, 0.1, decimal.mark = ","), " millioner:**\n\n",
+  "- **Kjøkken:** ", say("kitchen", "Lønner seg trolig hvis det gamle er slitt", "Bare hvis det gamle er slitt og du får et nytt rimelig",
+                       "Ikke pusse opp for salgets skyld"), ". Det gir ", money("kitchen"), ".", unsure("kitchen"), "\n",
+  "- **Bad:** ", say("bath", "Lønner seg trolig hvis det gamle er slitt", "Bare hvis du får det rimelig", "Ikke pusse opp for salgets skyld"),
+  ". Det gir ", money("bath"), ".", unsure("bath"), "\n",
+  "- **Alt samtidig:** ", say("full", "Lønner seg trolig", "Går omtrent i null, og bare hvis du holder kostnadene nede", "Lønner seg neppe"),
+  ". Det gir ", money("full"), ".", unsure("full"), "\n",
+  "- **Hvis leiligheten er et oppussingsobjekt i dag:** ", say("poor", "Da lønner det seg trolig å ta alt", "Da er det usikkert om det lønner seg", "Selg den som den er"),
+  ". Det gir ", money("poor"), ".\n",
+  "- **Maling og gulv:** Rimelig, rundt ", kr(850 * MY_SIZE), "–", kr(2200 * MY_SIZE),
+  " kr. Dataene viser ingen målbar effekt av det alene, men det gir bedre bilder og visning.\n",
+  "- **Etasjen:** 1. etasje ligger ", number(abs(first$pct), 1), " % ", if (first$pct < 0) "under" else "over",
+  " 2. etasje, eller ca. ", kr(abs(first$pct) / 100 * default_value), " kr. 5. etasje ligger ", number(abs(top$pct), 1), " % ",
+  if (top$pct > 0) "over" else "under", ". Dette kan du ikke endre, men det bør styre prisen du forventer.\n\n",
+  "Rådene fra [DNB](https://www.dnb.no/dnbnyheter/no/bolig/tid-for-hjem-ekspertens-beste-tips-nar-du-skal-selge-bolig) og ",
+  "[FINN](https://www.finn.no/realestate/artikler/selge-bolig/4-enkle-og-effektive-grep-du-bor-ta-for-visning) peker samme vei: ",
+  "store bad- og kjøkkenprosjekter rett før salg lønner seg sjelden. Mal, reparer småfeil og rydd heller.\n\n", sep = "")
+```
+
+**Prøv med dine egne tall:**
 
 ```{r reno-calculator}
 #| eval: !expr HAVE_RENO
@@ -471,7 +503,7 @@ knitr::raw_html(paste0(
   as.character(tg$div(
     class = "reno-calc",
     tg$div(class = "reno-inputs",
-      tg$label("Verdi i dag (kr)", tg$input(id = "reno-value", type = "text", inputmode = "numeric",
+      tg$label("Verdi i vanlig stand (kr)", tg$input(id = "reno-value", type = "text", inputmode = "numeric",
                value = format(default_value, big.mark = " ", scientific = FALSE))),
       tg$label("Størrelse (m²)", tg$input(id = "reno-size", type = "number", min = 20, max = 150, value = MY_SIZE))),
     tg$div(id = "reno-out", class = "reno-rows", `aria-live` = "polite"))),
@@ -489,7 +521,7 @@ knitr::raw_html(paste0(
     out.innerHTML = M.map(m => {
       const g = value * m.pct / 100, gl = value * m.lo / 100, gh = value * m.hi / 100,
             cl = m.lo_fixed + m.lo_sqm * size, ch = m.hi_fixed + m.hi_sqm * size, mid = (cl + ch) / 2;
-      const [txt, cls] = gl > ch ? ["Lønner seg", "yes"] : g > mid ? ["Lønner seg trolig", "yes"]
+      const [txt, cls] = g > mid && gl > cl ? ["Lønner seg trolig", "yes"]
                        : g > cl ? ["Usikkert", "maybe"] : ["Lønner seg neppe", "no"];
       return `<div class="reno-row"><div class="reno-name">${m.label}<span class="reno-verdict ${cls}">${txt}</span></div>
         <div><span>Verdiøkning</span><strong>${krr(g)}</strong><small>${krr(gl)} til ${krr(gh)}</small></div>
@@ -503,8 +535,6 @@ knitr::raw_html(paste0(
 })();
 </script>'))
 ```
-
-@@TEXT@@
 
 ### Hva etasjen betyr
 
@@ -559,7 +589,7 @@ reno_eff |>
                      expand = expansion(mult = c(0.05, 0.16))) +
   labs(x = NULL, y = NULL, title = "Prisforskjell når alt annet er likt",
        caption = paste0(format(nrow(text_data), big.mark = " "),
-                        " leiligheter med full annonsetekst. Strekene er 95 % usikkerhet. Grått: ingen sikker forskjell.")) +
+                        " leiligheter fra før 2010 med full annonsetekst. Strekene er 95 % usikkerhet. Grått: ingen sikker forskjell.")) +
   theme_minimal(base_size = 12) +
   theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
         plot.title.position = "plot", plot.caption.position = "plot",
@@ -570,7 +600,7 @@ reno_eff |>
 ::: {.callout-note appearance="minimal" collapse="true"}
 #### Slik er dette beregnet, og hva du bør være obs på
 
-Modellen sammenligner leiligheter med samme størrelse, område og byggeperiode. Det som skiller dem ellers, som etasje eller nytt bad, får hver sin prisforskjell. Nytt betyr pusset opp de siste seks årene, lest fra annonseteksten.
+Modellen sammenligner leiligheter med samme størrelse, område og byggeperiode. Oppussing er målt i bygg fra før 2010, siden nyere bygg har nytt kjøkken uten å være pusset opp. Det som skiller dem ellers, som etasje eller nytt bad, får hver sin prisforskjell. Nytt betyr pusset opp de siste seks årene, lest fra annonseteksten.
 
 - **Prisene er prisantydning med omkostninger og fellesgjeld, ikke salgspris.** Budrunden kan slå annerledes ut for oppussede boliger.
 - **Annonser nevner ikke alt.** Noen leiligheter uten omtale av badet har likevel et nytt bad. Det trekker anslaget for bad og kjøkken noe ned.
