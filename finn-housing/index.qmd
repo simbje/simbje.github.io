@@ -369,44 +369,73 @@ stale_n <- sum(houses$checked_date < last_scrape - 14, na.rm = TRUE)
 
 **`r nrow(houses)` hus** i prisklassen: **`r nrow(houses_fav)`** i de utvalgte områdene og **`r nrow(houses_other)`** ellers i Oslo. `r if (stale_n > 0) paste0("**", stale_n, " av dem er ikke sjekket på over to uker** og kan være solgt — se «Sist sjekket».")`
 
-```{r houses-favourites}
+```{r houses-groups}
+raw <- function(...) cat("\n\n```{=html}\n", ..., "\n```\n\n", sep = "")
+
+# A drop-down whose closed line already says how many houses and at what price
+open_group <- function(name, d, note = NULL) {
+  p     <- range(d$price) / 1e6
+  mill  <- function(x) number(x, 0.1, decimal.mark = ",")
+  range <- if (nrow(d) == 0) NULL else if (mill(p[1]) == mill(p[2])) paste(mill(p[1]), "mill.")
+           else paste0(mill(p[1]), "–", mill(p[2]), " mill.")
+  raw('<details class="home-group"><summary><span class="home-group-name">', name, "</span>",
+      '<span class="home-group-info">', paste(c(if (nrow(d) > 0) paste(nrow(d), "hus") else "Ingen under grensen", range, note), collapse = " · "),
+      "</span></summary>")
+}
+close_group <- function() raw("</details>")
+
 for (nm in names(FAVOURITES)) {
   inside <- houses_fav  |> filter(favourite == nm)
   near   <- houses_near |> filter(favourite == nm)
-  cat("\n\n### ", nm, "\n\n", sep = "")
-  if (nrow(inside) > 0) cat(house_cards(inside), "\n\n") else
-    cat("Ingen hus under 11 millioner her akkurat nå.\n\n")
-  if (nrow(near) > 0) {
-    cat("**Rett over grensen.** Totalprisen er over 11 millioner, ofte bare på grunn av omkostningene.\n\n")
-    cat(house_cards(near), "\n\n")
+  # Nothing to open: just say so
+  if (nrow(inside) + nrow(near) == 0) {
+    raw('<div class="home-group is-empty"><span class="home-group-name">', nm,
+        '</span><span class="home-group-info">Ingen hus akkurat nå</span></div>')
+    next
   }
+  open_group(nm, inside, if (nrow(near) > 0) paste(nrow(near), "rett over grensen"))
+  if (nrow(inside) > 0) cat(house_cards(inside))
+  if (nrow(near) > 0) {
+    cat("\n\n**Rett over grensen.** Totalprisen er over 11 millioner, ofte bare på grunn av omkostningene.\n\n")
+    cat(house_cards(near))
+  }
+  close_group()
 }
-```
 
-### Andre områder i Oslo
-
-```{r houses-best}
 # The price comparison cannot see condition, so homes that need work are kept
 # apart. Otherwise they fill the whole list of "cheap" houses.
-best <- houses_other |>
-  filter(!is.na(vs_expected)) |>
+other <- houses_other |>
   mutate(work = coalesce(standard == "Renovation project", FALSE) | coalesce(needs_work == 1, FALSE))
-cat("\n**Klare til å flytte inn.** De seks som er lavest priset sammenlignet med lignende hus.\n\n")
-house_cards(best |> filter(!work) |> slice_min(vs_expected, n = 6, with_ties = FALSE))
+
+open_group("Resten av Oslo: klare til å flytte inn", filter(other, !work))
+cat("De billigste sammenlignet med lignende hus står først.\n\n")
+cat(house_cards(filter(other, !work)))
+close_group()
+
+open_group("Resten av Oslo: trenger oppussing", filter(other, work))
+cat("Billige av en grunn, så regn med oppussingen i prisen.\n\n")
+cat(house_cards(filter(other, work)))
+close_group()
+
+open_group("Alle husene i tabell", houses, "sorter og filtrer")
 ```
 
-```{r houses-work}
-cat("\n**Trenger oppussing.** Billige av en grunn, så regn med oppussingen i prisen.\n\n")
-house_cards(best |> filter(work) |> slice_min(vs_expected, n = 6, with_ties = FALSE))
+```{r houses-table}
+house_table(houses)
 ```
 
-::: {.callout-tip collapse="true" icon=false}
-#### Se alle `r nrow(houses_other)` hus i tabell
-
-```{r houses-other}
-house_table(houses_other)
+```{=html}
+</details>
+<script>
+// A table drawn while hidden has no width; measure it again when it is shown
+document.querySelectorAll("details.home-group").forEach(d => d.addEventListener("toggle", () => {
+  if (d.open && window.jQuery && jQuery.fn.dataTable)
+    jQuery(d).find("table.dataTable").each(function () {
+      if (jQuery.fn.dataTable.isDataTable(this)) jQuery(this).DataTable().columns.adjust();
+    });
+}));
+</script>
 ```
-:::
 
 ::: {.callout-note appearance="minimal" collapse="true"}
 #### Slik leses prisene

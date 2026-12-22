@@ -352,3 +352,48 @@ $footer-bg: $light-gray;
   .leaflet-container .leaflet-control-layers { font-size: 0.68rem; line-height: 1.2; }
   .leaflet-container .info.legend i { width: 12px; height: 12px; }
 }
+
+// Drop-down groups around the house cards
+.home-group {
+  border: 1px solid #e1e5ea;
+  border-radius: 12px;
+  margin: 0 0 0.6rem;
+  padding: 0 1.1rem;
+
+  > summary, &.is-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.75rem;
+    padding-top: 0.8rem;
+    padding-bottom: 0.8rem;
+  }
+  > summary {
+    cursor: pointer;
+    list-style: none;
+    &::-webkit-details-marker { display: none; }
+    &::before {
+      content: "";
+      align-self: center;
+      width: 0.5rem;
+      height: 0.5rem;
+      border-right: 2px solid #0f3460;
+      border-bottom: 2px solid #0f3460;
+      transform: rotate(-45deg);
+      transition: transform 0.15s;
+    }
+    &:hover .home-group-name { text-decoration: underline; }
+  }
+  &[open] > summary::before { transform: rotate(45deg); }
+  &.is-empty { padding-left: 2.35rem; color: #5b6570; }
+  .home-group-name { font-weight: 600; color: #212529; }
+  &.is-empty .home-group-name { color: #5b6570; }
+  .home-group-info { font-size: 0.85rem; color: #5b6570; margin-left: auto; }
+  .home-grid { margin: 0.5rem 0 1.1rem; }
+}
+
+@media (max-width: 600px) {
+  .home-group .home-group-name { flex: 1; }
+  .home-group .home-group-info { flex-basis: 100%; margin-left: 1.25rem; }
+  .home-group.is-empty .home-group-info { margin-left: 0; }
+}
