@@ -58,7 +58,7 @@ The purpose of this site is to explore, learn, and publish my data projects. I p
     </div>
   </a>
 
-  <a class="project-card" href="projects/opportunity-scanner.html">
+  <div class="project-card">
     
     <h3>Opportunity Scanner</h3>
     <p>ML-powered scanner across major stock indices using adaptive filter indicators, temporal cross-validation, and ensemble predictions.</p>
@@ -67,7 +67,7 @@ The purpose of this site is to explore, learn, and publish my data projects. I p
       <span class="tag">Technical Indicators</span>
       <span class="tag">Yahoo Finance</span>
     </div>
-  </a>
+  </div>
 </div>
 ```
 

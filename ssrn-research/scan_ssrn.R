@@ -247,12 +247,10 @@ if (nrow(candidates) > 0L) {
 }
 
 # Per-bucket category list for sources_used
-sources_used <- candidates |>
-  mutate(cats_split = strsplit(category, "; ")) |>
-  pull(cats_split) |>
-  unlist() |>
-  unique() |>
-  (\(x) if (length(x) > 0L) paste0("arxiv:", x) else character())()
+# (when every arXiv fetch failed, candidates is empty and has no columns at all)
+sources_used <- if (nrow(candidates) == 0L) character() else {
+  paste0("arxiv:", unique(unlist(strsplit(candidates$category, "; "))))
+}
 
 message("Total deduped candidates: ", nrow(candidates))
 

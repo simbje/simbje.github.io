@@ -10,6 +10,7 @@ execute:
 ---
 
 ```{r check-data}
+#| results: asis
 # Guard chunk — must be separate from setup so read.csv is never reached when
 # the file is missing. knitr::opts_chunk$set(eval=FALSE) disables all
 # subsequent chunks reliably in Quarto (knit_exit() is not reliable here).
@@ -18,6 +19,10 @@ if (!file.exists(CSV_PATH)) {
   cat("> **Ingen data ennå.** Kjør `finn-housing/scraper.R` lokalt (eller vent på den automatiske jobben) for å hente data.\n")
   knitr::opts_chunk$set(eval = FALSE)
 }
+
+# Everything this page prints with cat() is Markdown or HTML. Without "asis" it
+# is shown as raw code — which is what happened to the "Ukens Bolig" card.
+knitr::opts_chunk$set(results = "asis")
 
 # Ensure ggplot2 figures have a solid white background so they render
 # correctly when embedded in HTML (theme_minimal uses transparent bg by default)
@@ -58,13 +63,16 @@ raw <- raw |>
                   "status", "area")) {
       if (!col %in% names(d)) d[[col]] <- NA_character_
     }
-    for (col in c("floor", "has_balcony")) {
+    for (col in c("floor", "has_balcony", "bedrooms", "plot_sqm", "size_internal",
+                  "price_first")) {
       if (!col %in% names(d)) d[[col]] <- NA_integer_
     }
     d
   })()
 
 df <- raw |>
+  # Parking spaces are not homes, and their price/m² distorts every median
+  filter(coalesce(as.character(property_type), "") != "Garasje/Parkering") |>
   mutate(
     # Cast all optional text columns to character — prevents logical-NA vs character
     # type conflicts in coalesce() when columns are entirely NA in the CSV
@@ -73,7 +81,11 @@ df <- raw |>
                     "standard", "standard_confidence", "standard_reasoning", "url",
                     "status", "area")),
            as.character),
+    # finn.no's breadcrumb area is known for nearly all newer listings; the old
+    # neighborhood field is almost always empty
+    neighborhood = coalesce(na_if(area, ""), na_if(neighborhood, "")),
     scraped_date = as.Date(substr(scraped_at, 1, 10)),
+    checked_date = as.Date(substr(status_checked_at, 1, 10)),
     price_m      = price / 1e6,
     price_sqm    = ifelse(!is.na(price) & !is.na(size_sqm) & size_sqm > 0,
                           price / size_sqm, NA_real_),
@@ -149,6 +161,121 @@ Medianpris **`r paste0(round(med_price / 1e6, 1), " M NOK")`** &nbsp;·&nbsp;
 Medianstørrelse **`r paste0(round(med_size), " m²")`** &nbsp;·&nbsp;
 Medianpris/m² **`r paste0(format(round(med_psqm / 1000, 0), big.mark = " "), " k NOK")`** &nbsp;·&nbsp;
 Sist oppdatert **`r format(last_scrape, "%d %b %Y")`**
+:::
+
+---
+
+## Hus til Salgs: Røa, Holmenkollen og Resten av Oslo
+
+*Rekkehus, eneboliger og tomannsboliger mellom 7,5 og 12 millioner kroner (totalpris) som fortsatt ligger ute.*
+
+```{r houses-data}
+# Same limits as common.R, which uses them for the targeted house search.
+HOUSE_TYPES <- c("Enebolig", "Rekkehus", "Tomannsbolig")
+HOUSE_PRICE <- c(7.5e6, 12e6)
+# finn.no files Holmenkollen, Voksenkollen and Slemdal under Vinderen or Røa.
+WEST_AREAS  <- c("Røa", "Vinderen")
+
+all_houses <- df |>
+  filter(property_type %in% HOUSE_TYPES, !is.na(price), is.na(size_sqm) | size_sqm > 40)
+
+# What would a house of this size and type normally be listed for in this area?
+# Fitted on every house seen, sold ones included.
+ref_houses <- all_houses |>
+  filter(!is.na(neighborhood), !is.na(size_sqm), price < 40e6) |>
+  mutate(area_grp = fct_lump_min(neighborhood, 8, other_level = "Andre områder"))
+house_fit <- if (nrow(ref_houses) >= 60) {
+  lm(log(price) ~ log(size_sqm) + property_type + area_grp, data = ref_houses)
+}
+
+houses <- all_houses |>
+  filter(status == "active", between(price, HOUSE_PRICE[1], HOUSE_PRICE[2])) |>
+  mutate(
+    area_grp = if_else(neighborhood %in% levels(ref_houses$area_grp),
+                       neighborhood, "Andre områder"),
+    vs_expected = if (is.null(house_fit)) NA_real_ else
+      price / exp(predict(house_fit, pick(everything()))) - 1,
+    west = neighborhood %in% WEST_AREAS |
+      str_detect(coalesce(title, ""), regex("^\\W*(røa|holmenkoll|voksen)", ignore_case = TRUE))
+  )
+
+house_table <- function(d) {
+  tbl <- d |>
+    arrange(vs_expected) |>
+    transmute(
+      Bolig = paste0('<div style="min-width:220px"><a href="', url, '" target="_blank" rel="noopener">',
+                     htmltools::htmlEscape(str_trunc(coalesce(title, "Vis annonse"), 70)), "</a><br>",
+                     '<span class="text-muted small">',
+                     htmltools::htmlEscape(str_remove(coalesce(address, ""), ", Oslo$")), "</span></div>"),
+      `Område`    = factor(coalesce(neighborhood, "Ukjent")),
+      Type        = factor(property_type),
+      `Pris (mill.)` = round(price / 1e6, 2),
+      `Mot forventet` = vs_expected,
+      `m²`        = size_sqm,
+      Standard    = factor(standard),
+      `Endret (mill.)` = round((price - as.numeric(price_first)) / 1e6, 2),
+      Soverom     = as.numeric(bedrooms),
+      `Tomt m²`   = as.numeric(plot_sqm),
+      `Byggeår`   = year_built,
+      `Tusen kr/m²` = round(price_sqm / 1000),
+      `Sist sjekket` = checked_date
+    ) |>
+    # Leave out columns nobody has data for yet
+    select(where(~ !all(is.na(.x))))
+
+  dt <- datatable(
+    tbl, escape = FALSE, rownames = FALSE, class = "compact stripe hover",
+    filter = list(position = "top", clear = TRUE),
+    options = list(
+      dom = "tip", pageLength = 15, scrollX = TRUE, order = list(),
+      columnDefs = list(list(width = "230px", targets = 0)),
+      language = list(
+        info         = "Viser _START_–_END_ av _TOTAL_ hus",
+        infoFiltered = " (filtrert fra _MAX_)",
+        infoEmpty    = "Ingen hus",
+        zeroRecords  = "Ingen hus passer filteret",
+        emptyTable   = "Ingen hus i denne prisklassen akkurat nå",
+        paginate     = list(previous = "Forrige", `next` = "Neste")
+      )
+    )
+  )
+  mill <- intersect(c("Pris (mill.)", "Endret (mill.)"), names(tbl))
+  dt <- formatCurrency(dt, mill, currency = "", mark = " ", dec.mark = ",", digits = 2)
+  if ("Mot forventet" %in% names(tbl))
+    dt <- dt |>
+      formatPercentage("Mot forventet", 0) |>
+      formatStyle("Mot forventet",
+                  color = styleInterval(c(-0.05, 0.05), c("#1e7b34", "inherit", "#b02a37")))
+  dt
+}
+
+houses_west  <- houses |> filter(west)
+houses_other <- houses |> filter(!west)
+stale_n <- sum(houses$checked_date < last_scrape - 14, na.rm = TRUE)
+```
+
+**`r nrow(houses)` hus** i prisklassen: **`r nrow(houses_west)`** i Røa/Holmenkollen-området og **`r nrow(houses_other)`** ellers i Oslo. `r if (stale_n > 0) paste0("**", stale_n, " av dem er ikke sjekket på over to uker** og kan være solgt — se «Sist sjekket».")`
+
+### Røa, Holmenkollen og Vinderen
+
+```{r houses-west}
+house_table(houses_west)
+```
+
+### Andre områder i Oslo
+
+*Bruk filteret under **Område** eller **Type** for å snevre inn.*
+
+```{r houses-other}
+house_table(houses_other)
+```
+
+::: {.callout-note appearance="minimal" collapse="true"}
+#### Slik leses tabellene
+
+**Mot forventet** sammenligner prisen med det et hus av samme type og størrelse vanligvis legges ut for i samme område, beregnet fra `r nrow(ref_houses)` hus. Minus betyr billigere enn forventet. Beregningen kjenner ikke tilstanden, så oppussingsobjekter ser ofte billige ut; se også **Standard**, som er AI-vurdert fra annonsen. Alle priser er prisantydning med omkostninger og fellesgjeld, ikke salgspris.
+
+**m²** er samlet bruksareal (BRA), som kan inkludere kjeller og bod. Nybyggprosjekter uten oppgitt areal står uten m² og sammenligning.
 :::
 
 ---
@@ -267,7 +394,18 @@ BYDEL_LOOKUP <- c(
   "Hellerud"          = "Alna",
   "Bekkelaget"        = "Nordstrand",
   "Ljan"              = "Nordstrand",
-  "Ekeberg"           = "Nordstrand"
+  "Ekeberg"           = "Nordstrand",
+  # finn.no's own area names
+  "Grünerløkka - Sofienberg" = "Grünerløkka",
+  "Sagene - Torshov"         = "Sagene",
+  "Uranienborg - Majorstuen" = "Frogner",
+  "Bygdøy - Frogner"         = "Frogner",
+  "St.Hanshaugen - Ullevål"  = "St. Hanshaugen",
+  "Helsfyr - Sinsen"         = "Bjerke / Alna",
+  "Grefsen - Kjelsås"        = "Nordre Aker",
+  "Sogn"                     = "Nordre Aker",
+  "Ekeberg - Bekkelaget"     = "Nordstrand",
+  "Marka"                    = "Marka"
 )
 
 map_df <- df |>
@@ -397,7 +535,7 @@ ggplot(cat_counts, aes(x = n, y = fct_rev(category), fill = category)) +
 ::: {.callout-note appearance="minimal" collapse="true"}
 #### Slik klassifiseres annonsene
 
-Hver annonse klassifiseres automatisk av Claude AI (Haiku) basert på tittel, pris, størrelse, adresse, nabolag, boligtype, byggeår og beskrivelsestekst. Modellen tildeler én av disse 10 kategoriene:
+Hver annonse klassifiseres automatisk av Claude AI (Haiku) basert på tittel, pris, størrelse, adresse, område, boligtype, byggeår og beskrivelsestekst. Annonser hentet før desember 2026 er stort sett vurdert ut fra tittel og nøkkeltall alene. Modellen tildeler én av disse 10 kategoriene:
 
 | Kategori | Kriterier |
 |---|---|
@@ -533,7 +671,7 @@ $$\text{Referansepris/m}^2 = \frac{\text{Nabolagsmedian} + \text{Standardmedian}
 $$\text{Verdi-score} = \frac{\text{Referansepris/m}^2}{\text{Annonsepris/m}^2}$$
 
 En score på **1,0** betyr at annonsen er priset nøyaktig på referansen.
-En score på **1,30** betyr at du betaler **30 % mindre per m²** enn referansen — ekte verdi.
+En score på **1,30** betyr at referansen er 30 % høyere enn annonseprisen, altså at du betaler **23 % mindre per m²**.
 Scorer **under 1,0** indikerer premiumprising.
 Byens medianpris/m² brukes som fallback der nabolag eller standard mangler data.
 :::
@@ -1040,7 +1178,7 @@ if (nrow(broker_value) < 2) {
 
 ```{r pick-of-week}
 # Algorithm:
-#  1. Filter to classified listings with full data (price, size, address, url)
+#  1. Filter to classified listings still for sale, with full data (price, size, url)
 #  2. Require size >= 30 m², valid value_score, scraped within 14 days
 #     (fall back to all-time if too few recent listings)
 #  3. Rank by value_score (higher = cheaper per m² vs weighted reference), break ties by size
@@ -1049,6 +1187,7 @@ if (nrow(broker_value) < 2) {
 pick_pool <- classified |>
   filter(!is.na(price), !is.na(size_sqm), !is.na(url),
          !is.na(value_score),
+         status == "active",         # sold homes cannot be recommended
          price_sqm > 35000,          # excludes renovation/distressed properties
          size_sqm >= 30,
          category != "Unclassified",
@@ -1070,7 +1209,7 @@ if (nrow(pick) == 0) {
     "Valgt blant ", nrow(pick_pool), " kandidat",
     if (nrow(pick_pool) != 1) "er" else "", " som beste verdi for pengene i sitt segment. ",
     "Med ", format(round(pick$price_sqm), big.mark = "\u00a0"), "\u00a0NOK/m\u00b2 er den ",
-    abs(round(pick$value_pct)), "\u00a0% ",
+    abs(round((1 - pick$price_sqm / pick$ref_psqm) * 100)), "\u00a0% ",
     if (pick$value_pct >= 0) "under" else "over",
     " den vektede referansen",
     if (!is.na(pick$ref_psqm))
@@ -1079,7 +1218,8 @@ if (nrow(pick) == 0) {
     ". Referansen er gjennomsnittet av nabolagsmedian, standardmedian og kategorimedian for denne boligen."
   )
 
-  cat(htmltools::doRenderTags(
+  # raw_html: indented HTML would otherwise be read as a Markdown code block
+  knitr::raw_html(as.character(
     htmltools::tags$div(
       class = "card border-success mb-4",
       style = "max-width:680px; border-width:2px;",

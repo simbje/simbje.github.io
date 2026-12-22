@@ -4,7 +4,7 @@
 # Scrapes finn.no for-sale (bolig til salgs) listings in Oslo.
 # New listings are inserted into a local SQLite database.
 # Already-seen finn IDs are skipped (idempotent).
-# Run by GitHub Actions daily, or manually: Rscript finn-housing/scraper.R
+# Run by GitHub Actions twice a month, or manually: Rscript finn-housing/scraper.R
 # =============================================================================
 
 library(httr2)
@@ -16,19 +16,13 @@ library(stringr)
 library(lubridate)
 
 # ── Config ────────────────────────────────────────────────────────────────────
-# Resolve paths relative to THIS script's location so the script works
-# regardless of working directory (RStudio, terminal, GitHub Actions).
-.script_dir <- tryCatch({
-  args <- commandArgs(trailingOnly = FALSE)
-  file_arg <- args[grep("--file=", args)]
-  if (length(file_arg) > 0)
-    dirname(normalizePath(sub("--file=", "", file_arg[1])))
-  else
-    normalizePath(getwd())  # interactive / sourced fallback
-}, error = function(e) normalizePath(getwd()))
+local({
+  f <- sub("--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  source(file.path(if (length(f)) dirname(normalizePath(f[1])) else getwd(), "common.R"),
+         local = globalenv())
+})
 
-DB_PATH   <- file.path(.script_dir, "data", "finn_housing.db")
-MAX_PAGES <- 10      # max search-result pages to scrape per run
+MAX_PAGES <- as.integer(Sys.getenv("FINN_MAX_PAGES", "10"))  # max search-result pages to scrape per run
 PAGE_SLEEP <- 1.5    # seconds between search-result page fetches
 DETAIL_SLEEP <- 1.2  # seconds between individual listing fetches
 
@@ -43,115 +37,31 @@ BASE_SEARCH_URL <- paste0(
   "&sort=PUBLISHED_DESC"
 )
 
+# The general search only reaches the newest ~500 ads, and most of those are
+# flats. This second search goes straight for houses in the price range we care
+# about. (property_type: 1 = enebolig, 2 = tomannsbolig, 4 = rekkehus.)
+HOUSE_SEARCH_URL <- paste0(
+  BASE_SEARCH_URL,
+  "&property_type=1&property_type=2&property_type=4",
+  # finn.no filters on asking price, we on total price (a few percent higher)
+  "&price_from=", HOUSE_PRICE_MIN - 400000L, "&price_to=", HOUSE_PRICE_MAX
+)
+HOUSE_MAX_PAGES <- 6L
+
 UA <- paste0(
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ",
   "AppleWebKit/537.36 (KHTML, like Gecko) ",
   "Chrome/124.0.0.0 Safari/537.36"
 )
 
-# ── Retry helper (same pattern as ssb-daily/generate_post.R) ─────────────────
-with_retry <- function(fn, max_attempts = 3L, base_wait = 2) {
-  last_error <- NULL
-  for (attempt in seq_len(max_attempts)) {
-    result <- tryCatch(
-      list(value = fn(), error = NULL),
-      error = function(e) list(value = NULL, error = e)
-    )
-    if (is.null(result$error)) return(result$value)
-    last_error <- result$error
-    if (attempt < max_attempts) {
-      wait <- base_wait * 2^(attempt - 1L)
-      message("  Forsøk ", attempt, " mislyktes: ", conditionMessage(last_error),
-              " — prøver igjen om ", wait, "s...")
-      Sys.sleep(wait)
-    }
-  }
-  stop(last_error)
-}
-
 # ── Database setup ────────────────────────────────────────────────────────────
 dir.create(dirname(DB_PATH), recursive = TRUE, showWarnings = FALSE)
 con <- dbConnect(SQLite(), DB_PATH)
 
-dbExecute(con, "
-  CREATE TABLE IF NOT EXISTS listings (
-    finn_id             TEXT PRIMARY KEY,
-    title               TEXT,
-    price               INTEGER,
-    size_sqm            REAL,
-    rooms               INTEGER,
-    address             TEXT,
-    neighborhood        TEXT,
-    property_type       TEXT,
-    year_built          INTEGER,
-    description         TEXT,
-    url                 TEXT,
-    scraped_at          TEXT,
-    lat                 REAL,
-    lon                 REAL,
-    category            TEXT,
-    category_confidence TEXT,
-    category_reasoning  TEXT,
-    classified_at           TEXT,
-    standard_classified_at  TEXT
-  );
-")
-
-# Migrate existing DBs: add new columns if they don't exist yet
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN lat                     REAL"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN lon                     REAL"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN broker                  TEXT"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN standard                TEXT"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN standard_confidence     TEXT"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN standard_reasoning      TEXT"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN standard_classified_at  TEXT"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN floor                  INTEGER"), error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN has_balcony            INTEGER"), error = function(e) NULL)
-# 'active' = still for sale, 'sold' = carries finn.no's Solgt badge, 'gone' =
-# ad removed (404). NULL = never checked. Lets the dashboard show only listings
-# that can actually be bought.
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN status                 TEXT"),    error = function(e) NULL)
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN status_checked_at      TEXT"),    error = function(e) NULL)
-# Oslo district/sub-district from the ad's breadcrumb, e.g. "Grünerløkka -
-# Sofienberg". Kept separate from `neighborhood` (which is nearly always empty
-# and feeds the value-score references) so the dashboard filter has a field
-# that is actually populated, without shifting the value model underneath it.
-tryCatch(dbExecute(con, "ALTER TABLE listings ADD COLUMN area                   TEXT"),    error = function(e) NULL)
+migrate_db(con)
 
 existing_ids <- dbGetQuery(con, "SELECT finn_id FROM listings")$finn_id
 message("Eksisterende annonser i DB: ", length(existing_ids))
-
-# ── CSV snapshot export ───────────────────────────────────────────────────────
-# Defined up front because this is also the crash-recovery path: whatever the
-# DB already holds must reach the dashboard even if a scrape dies half-way.
-# Category columns stay NA until classify.R runs — the dashboard handles that.
-CSV_PATH <- file.path(.script_dir, "data", "listings_export.csv")
-
-# Keep this list identical to classify.R's — it is the contract the dashboard
-# reads. Columns absent from an older DB are padded with NA rather than failing
-# the export, so a schema that predates a column can never cost us the run.
-EXPORT_COLS <- c(
-  "finn_id", "title", "price", "size_sqm", "rooms", "address", "neighborhood",
-  "property_type", "year_built", "broker", "url", "scraped_at", "lat", "lon",
-  "category", "category_confidence", "category_reasoning", "classified_at",
-  "standard", "standard_confidence", "standard_reasoning", "standard_classified_at",
-  "floor", "has_balcony", "status", "status_checked_at", "area"
-)
-
-export_snapshot <- function() {
-  have <- dbListFields(con, "listings")
-  sel  <- intersect(EXPORT_COLS, have)
-  snap <- dbGetQuery(con, paste0(
-    "SELECT ", paste(sel, collapse = ", "),
-    " FROM listings ORDER BY scraped_at DESC"
-  ))
-  for (nm in setdiff(EXPORT_COLS, sel)) snap[[nm]] <- rep(NA, nrow(snap))
-  snap <- snap[, EXPORT_COLS, drop = FALSE]
-
-  write.csv(snap, CSV_PATH, row.names = FALSE, fileEncoding = "UTF-8")
-  message("CSV-øyeblikksbilde skrevet: ", nrow(snap), " annonser → ", CSV_PATH)
-  invisible(nrow(snap))
-}
 
 # ── Crash safety net ──────────────────────────────────────────────────────────
 # finn.no breaks in a new way every few months. An abort here used to take the
@@ -165,7 +75,7 @@ scrape_degraded <- FALSE
 options(error = function() {
   cat("::warning::finn.no-skrapingen stoppet uventet - lagrer delvise resultater og fortsetter.\n")
   message("\n!! Uventet feil — eksporterer det databasen har og avslutter pent.")
-  try(export_snapshot(), silent = TRUE)
+  try(export_snapshot(con), silent = TRUE)
   try(dbDisconnect(con), silent = TRUE)
   quit(save = "no", status = 0)
 })
@@ -209,8 +119,8 @@ extract_finn_id <- function(href) {
 # NOTE: finn.no HTML structure can change. If selectors break, inspect the page
 #       and update the css() calls below. Data attributes (data-*) are more
 #       stable than class names.
-scrape_search_page <- function(page_num) {
-  url <- paste0(BASE_SEARCH_URL, "&page=", page_num)
+scrape_search_page <- function(page_num, base_url = BASE_SEARCH_URL) {
+  url <- paste0(base_url, "&page=", page_num)
   message("  Henter søkeside ", page_num, ": ", url)
 
   doc <- tryCatch(fetch_html(url), error = function(e) {
@@ -237,7 +147,8 @@ scrape_search_page <- function(page_num) {
     ids   <- vapply(hrefs, extract_finn_id, character(1))
     ids   <- unique(ids[!is.na(ids)])
     return(data.frame(finn_id = ids, title = NA_character_, price = NA_integer_,
-                      size_sqm = NA_real_, rooms = NA_integer_,
+                      size_card = NA_real_, bedrooms = NA_integer_,
+                      property_type = NA_character_,
                       address = NA_character_, url = paste0("https://www.finn.no/realestate/homes/ad.html?finnkode=", ids),
                       stringsAsFactors = FALSE))
   }
@@ -256,26 +167,20 @@ scrape_search_page <- function(page_num) {
     title_node <- html_element(card, "h2, h3, [class*='heading'], [class*='title']")
     title      <- if (!is.null(title_node)) trimws(html_text(title_node)) else NA_character_
 
-    # Price — look for element with "kr" or price-related class/text
-    price_node <- html_element(card, "[class*='price'], [class*='Price']")
-    price_raw  <- if (!is.null(price_node)) html_text(price_node) else NA_character_
-    price      <- parse_number_no(price_raw)
-
-    # Size / rooms — look for small feature text blocks
-    detail_nodes <- html_elements(card, "dl dt, dl dd, [class*='detail'], [class*='attribute']")
-    detail_text  <- paste(trimws(html_text(detail_nodes)), collapse = " | ")
-
-    size_sqm <- NA_real_
-    rooms    <- NA_integer_
-
-    m_size <- str_match(detail_text, "(\\d+[,.]?\\d*)\\s*m²")
-    if (!is.na(m_size[1, 2])) size_sqm <- as.numeric(gsub(",", ".", m_size[1, 2]))
-
-    m_rooms <- str_match(detail_text, "(\\d+)\\s*rom")
-    if (!is.na(m_rooms[1, 2])) rooms <- as.integer(m_rooms[1, 2])
+    # The rest is plain text on the card: "... 155 m² 10 990 000 kr
+    # Totalpris: 11 265 840 kr ∙ Selveier ∙ Tomannsbolig ∙ 4 soverom". New-build
+    # projects show a price range; first_number() then gives the lowest price.
+    # (Title removed first: it often mentions the size of a plot or a room.)
+    card_text <- str_squish(gsub("\u00a0", " ", html_text2(card)))
+    if (!is.na(title)) card_text <- sub(str_squish(title), "", card_text, fixed = TRUE)
+    after     <- function(pattern) str_match(card_text, pattern)[, 2]
+    price     <- as.integer(first_number(after("Totalpris:\\s*(\\d[\\d ]*)")))
+    size_card <- first_number(after("([\\d,]+) m²"))
+    bedrooms  <- as.integer(first_number(after("∙ (\\d+)[^∙]{0,6} soverom")))
+    property_type <- after("∙ (Leilighet|Enebolig|Rekkehus|Tomannsbolig|Garasje/Parkering)")
 
     # Address — text below the title, often in a <p> or <span>
-    addr_node <- html_element(card, "p, [class*='address'], [class*='location']")
+    addr_node <- html_element(card, "[class*='realestate-location'], p, [class*='address'], [class*='location']")
     address   <- if (!is.null(addr_node)) trimws(html_text(addr_node)) else NA_character_
     # Clean up: remove title duplication
     if (!is.na(title) && !is.na(address) && startsWith(address, title)) {
@@ -283,7 +188,8 @@ scrape_search_page <- function(page_num) {
     }
 
     data.frame(finn_id = finn_id, title = title, price = price,
-               size_sqm = size_sqm, rooms = rooms, address = address,
+               size_card = size_card, bedrooms = bedrooms,
+               property_type = property_type, address = address,
                url = full_url, stringsAsFactors = FALSE)
   })
 
@@ -327,7 +233,8 @@ empty_detail <- function() {
        property_type = NA_character_, year_built = NA_integer_,
        description = NA_character_, broker = NA_character_,
        floor = NA_integer_, has_balcony = NA_integer_,
-       area = NA_character_)
+       area = NA_character_, bedrooms = NA_integer_,
+       plot_sqm = NA_real_, size_internal = NA_real_)
 }
 
 # ── Oslo area from the ad's breadcrumb ────────────────────────────────────────
@@ -355,9 +262,6 @@ extract_area <- function(doc) {
   cand
 }
 
-# Force a value into something SQLite can bind: exactly length 1, never NULL.
-db_val <- function(x) if (length(x) != 1L) NA else x
-
 # Fill in anything the parser did not produce, so every record stays bindable.
 complete_detail <- function(d) {
   base <- empty_detail()
@@ -371,8 +275,66 @@ detail_is_empty <- function(d) {
   all(is.na(c(d$title, d$price, d$size_sqm, d$address)))
 }
 
+# ── Key facts (the dt/dd pairs on an ad) ──────────────────────────────────────
+# Returns a lookup function: exact label first, then "label contains key".
+# partial = FALSE matters for "Rom", which is also contained in "Soverom".
+fact_lookup <- function(doc) {
+  labels <- tolower(str_squish(html_text(html_elements(doc, "dt"))))
+  values <- str_squish(html_text(html_elements(doc, "dd")))
+  n <- min(length(labels), length(values))
+  labels <- labels[seq_len(n)]; values <- values[seq_len(n)]
+
+  function(keys, partial = TRUE) {
+    keys <- tolower(keys)
+    for (k in keys) {
+      hit <- values[labels == k & nzchar(values)]
+      if (length(hit) > 0) return(hit[1])
+    }
+    if (partial) for (k in keys) {
+      hit <- values[grepl(k, labels, fixed = TRUE) & nzchar(values)]
+      if (length(hit) > 0) return(hit[1])
+    }
+    NA_character_
+  }
+}
+
+# First number in a fact: "1 234 m² (eiet)" → 1234, "112,5 m²" → 112.5
+first_number <- function(x) {
+  m <- str_match(x, "(\\d{1,3}(?:[\\s\u00a0.]\\d{3})+|\\d+)(?:,(\\d+))?")
+  if (is.na(m[1, 1])) return(NA_real_)
+  as.numeric(paste0(gsub("[^0-9]", "", m[1, 2]), ".", if (is.na(m[1, 3])) "0" else m[1, 3]))
+}
+
+# ── The ad text ───────────────────────────────────────────────────────────────
+# The ad's own "om boligen" / "beskrivelse" section if it is there, otherwise the
+# longest text among the likely places. Never just the first match: that used to be the photo counter ("1/30"), so the AI
+# classified thousands of listings without ever seeing a description.
+extract_description <- function(doc) {
+  heading <- "[self::h2 or self::h3 or self::h4][contains(translate(., 'OBM', 'obm'), 'om boligen')]"
+  # Closing costs and the like sit in look-alike blocks; they are not the ad text.
+  xml2::xml_remove(html_elements(doc, "[data-testid='sales-costs'], [data-testid='html-omkostninger']"))
+  own <- str_squish(html_text2(html_elements(
+    doc, "[data-testid='om boligen'], [data-testid='beskrivelse']")))
+  own <- str_remove(own, "^(Om boligen|Beskrivelse)\\s*")
+  own <- own[!is_junk_description(own)]
+  if (length(own) > 0) return(str_trunc(own[which.max(nchar(own))], 6000))
+
+  blocks <- c(
+    html_text2(html_elements(doc, xpath = paste0("//*", heading, "/parent::*"))),
+    html_text2(html_elements(doc, xpath = paste0(
+      "//*[contains(translate(concat(@class, ' ', @id, ' ', @data-testid), 'DESCRIPTION', ",
+      "'description'), 'description')]"))),
+    html_attr(html_elements(doc, "meta[property='og:description'], meta[name='description']"),
+              "content")
+  )
+  blocks <- str_squish(str_remove(blocks, "^\\s*Om boligen\\s*"))
+  blocks <- blocks[!is_junk_description(blocks)]
+  if (length(blocks) == 0) return(NA_character_)
+  str_trunc(blocks[which.max(nchar(blocks))], 6000)
+}
+
 # ── Can this listing still be bought? ─────────────────────────────────────────
-# Returns list(status, area) — the area comes free from the same fetch.
+# Returns list(status, area, price) — area and price come free from the same fetch.
 # "sold"     — the ad carries finn.no's Solgt badge
 # "inactive" — the ad carries the Inaktiv badge: unpublished, so not for sale
 #              even though it is still readable and has no Solgt badge
@@ -384,8 +346,7 @@ detail_is_empty <- function(d) {
 # Both badges are elements whose ENTIRE text is the word. Do not grep the page
 # for "solgt": every ad, sold or not, contains the phrase "Hva er denne boligen
 # solgt for tidligere?".
-check_listing_status <- function(finn_id) {
-  url <- paste0("https://www.finn.no/realestate/homes/ad.html?finnkode=", finn_id)
+check_listing_status <- function(finn_id, url) {
   tryCatch(
     with_retry(function() {
       resp <- request(url) |>
@@ -395,29 +356,31 @@ check_listing_status <- function(finn_id) {
         req_error(is_error = function(resp) FALSE) |>
         req_perform()
 
-      if (resp_status(resp) >= 400) return(list(status = "gone", area = NA_character_))
+      if (resp_status(resp) >= 400) return(list(status = "gone", area = NA_character_, price = NA_integer_))
 
       doc    <- read_html(resp_body_string(resp))
       labels <- str_squish(html_text(html_elements(doc, "span, div, p, strong, a, h1, h2")))
       area   <- extract_area(doc)
+      price  <- as.integer(first_number(fact_lookup(doc)(c("Totalpris", "Prisantydning"))))
 
       # Checked in this order: a sold ad is usually unpublished too, and "sold"
       # is the more informative of the two.
-      if (any(labels %in% c("Solgt", "SOLGT")))     return(list(status = "sold",     area = area))
-      if (any(labels %in% c("Inaktiv", "INAKTIV"))) return(list(status = "inactive", area = area))
-      if (length(html_elements(doc, "dl dt")) == 0) return(list(status = NA_character_, area = area))
-      list(status = "active", area = area)
+      if (any(labels %in% c("Solgt", "SOLGT")))     return(list(status = "sold",     area = area, price = price))
+      if (any(labels %in% c("Inaktiv", "INAKTIV"))) return(list(status = "inactive", area = area, price = price))
+      if (length(html_elements(doc, "dl dt")) == 0) return(list(status = NA_character_, area = area, price = price))
+      list(status = "active", area = area, price = price)
     }, max_attempts = 2L, base_wait = 2),
     error = function(e) {
       message("    Statussjekk mislyktes for ", finn_id, ": ", conditionMessage(e))
-      list(status = NA_character_, area = NA_character_)
+      list(status = NA_character_, area = NA_character_, price = NA_integer_)
     }
   )
 }
 
 # ── Scrape individual listing page for extra details ──────────────────────────
-scrape_listing_detail <- function(finn_id) {
-  url <- paste0("https://www.finn.no/realestate/homes/ad.html?finnkode=", finn_id)
+# url must be the ad's own: new-build projects live under /project/ and
+# /projectsingle/, and answer 404 ("gone") under /homes/.
+scrape_listing_detail <- function(finn_id, url) {
 
   doc <- tryCatch(fetch_html(url), error = function(e) {
     message("    Detaljhenting mislyktes for ", finn_id, ": ", e$message)
@@ -425,35 +388,10 @@ scrape_listing_detail <- function(finn_id) {
   })
   if (is.null(doc)) return(empty_detail())
 
-  # ── Key facts table (dl/dt/dd pattern on finn.no detail pages) ───────────
-  dts <- trimws(html_text(html_elements(doc, "dt")))
-  dds <- trimws(html_text(html_elements(doc, "dd")))
-  facts <- setNames(as.list(dds), dts)
-
-  # Diagnostic: log what keys are available (helps catch future HTML changes)
-  if (length(facts) == 0) {
+  get_fact <- fact_lookup(doc)
+  if (length(html_elements(doc, "dt")) == 0)
     message("    ADVARSEL: ingen dt/dd-fakta funnet for ", finn_id,
             " — finn.no HTML kan ha endret seg")
-  } else {
-    message("    Faktanøkler: ", paste(head(names(facts), 15), collapse = ", "))
-  }
-
-  # Helper: get a fact value — tries exact match first, then partial/substring
-  get_fact <- function(keys) {
-    for (k in keys) {
-      # Exact match (case-insensitive)
-      hit <- facts[tolower(names(facts)) == tolower(k)]
-      if (length(hit) > 0 && !is.na(hit[[1]]) && nchar(hit[[1]]) > 0)
-        return(hit[[1]])
-    }
-    # Partial match: fact key *contains* one of the search terms
-    for (k in keys) {
-      hit <- facts[grepl(tolower(k), tolower(names(facts)), fixed = TRUE)]
-      if (length(hit) > 0 && !is.na(hit[[1]]) && nchar(hit[[1]]) > 0)
-        return(hit[[1]])
-    }
-    NA_character_
-  }
 
   # ── Title (h1 on the detail page) ────────────────────────────────────────
   title_node <- html_element(doc, "h1")
@@ -463,7 +401,7 @@ scrape_listing_detail <- function(finn_id) {
   # Prefer "Totalpris" (includes shared debt / fellesgjeld for co-ops).
   # For properties with no shared debt, "Totalpris" is absent and
   # "Prisantydning" / "Pris" IS the total price — so fall back to those.
-  price <- parse_number_no(get_fact(c("Totalpris", "Prisantydning", "Pris")))
+  price <- as.integer(first_number(get_fact(c("Totalpris", "Prisantydning", "Pris"))))
 
   # Fallback 1: dedicated price element by data-testid or class
   if (is.na(price)) {
@@ -507,18 +445,15 @@ scrape_listing_detail <- function(finn_id) {
   if (is.na(price)) message("    MERK: pris fortsatt NA etter alle fallbacks for ", finn_id)
 
   # ── Size ──────────────────────────────────────────────────────────────────
-  # Prefer interior usable area (BRA-i), fall back to total usable area (BRA)
-  size_raw <- get_fact(c(
-    "Internt bruksareal (BRA-i)", "BRA-i", "Prim\u00e6rrom", "P-ROM",
-    "Bruksareal", "BRA"
-  ))
-  size_sqm <- if (!is.na(size_raw)) {
-    m <- str_match(size_raw, "(\\d+[,.]?\\d*)")
-    if (!is.na(m[1, 2])) as.numeric(gsub(",", ".", m[1, 2])) else NA_real_
-  } else NA_real_
+  # size_sqm is total BRA, as for every listing already stored; the interior
+  # area (BRA-i) is kept in its own column.
+  size_sqm      <- first_number(get_fact(c("Bruksareal", "BRA", "Primærrom", "P-ROM")))
+  size_internal <- first_number(get_fact(c("Internt bruksareal", "BRA-i")))
+  plot_sqm      <- first_number(get_fact(c("Tomteareal", "Tomt")))
 
   # ── Rooms ─────────────────────────────────────────────────────────────────
-  rooms <- suppressWarnings(as.integer(get_fact(c("Rom", "Antall rom"))))
+  rooms    <- as.integer(first_number(get_fact(c("Rom", "Antall rom"), partial = FALSE)))
+  bedrooms <- as.integer(first_number(get_fact("Soverom")))
 
   # ── Address ───────────────────────────────────────────────────────────────
   # Try common selectors first, then fall back to parsing the page <title>
@@ -568,30 +503,7 @@ scrape_listing_detail <- function(finn_id) {
   year_built <- suppressWarnings(as.integer(year_raw))
 
   # ── Description (Om boligen) ──────────────────────────────────────────────
-  # Strategy 1: find the "Om boligen" heading and collect its following paragraphs
-  description <- tryCatch({
-    headings <- html_elements(doc, "h2, h3, h4")
-    om_idx   <- which(grepl("om\\s+boligen", tolower(trimws(html_text(headings)))))
-    if (length(om_idx) > 0) {
-      h     <- headings[[om_idx[1]]]
-      paras <- html_elements(h, xpath = "following-sibling::p")
-      if (length(paras) == 0)
-        paras <- html_elements(h, xpath = "../following-sibling::*/p | ../following-sibling::p")
-      paras <- paras[nchar(trimws(html_text(paras))) > 10]
-      if (length(paras) > 0)
-        paste(trimws(html_text(paras)), collapse = "\n\n")
-      else
-        NA_character_
-    } else NA_character_
-  }, error = function(e) NA_character_)
-
-  # Strategy 2: class/tag fallback when heading not found
-  if (is.na(description) || nchar(description) < 20) {
-    desc_node <- html_element(
-      doc, "[class*='description'], [class*='Description'], section p, article p"
-    )
-    if (!is.null(desc_node)) description <- trimws(html_text(desc_node))
-  }
+  description <- tryCatch(extract_description(doc), error = function(e) NA_character_)
 
   # ── Broker (eiendomsmegler firma) ─────────────────────────────────────────
   # Broker name is not in the facts table; identify it from external link domains.
@@ -625,11 +537,12 @@ scrape_listing_detail <- function(finn_id) {
     if (!is.na(m[1, 2])) suppressWarnings(as.integer(m[1, 2])) else NA_integer_
   } else NA_integer_
 
-  # ── Balcony (balkong) ─────────────────────────────────────────────────────────
-  balcony_raw <- get_fact(c("Balkong", "Terrasse/balkong", "Terrasse"))
-  has_balcony <- if (!is.na(balcony_raw)) {
-    as.integer(grepl("^ja", tolower(trimws(balcony_raw))))
-  } else NA_integer_
+  # ── Balcony ──────────────────────────────────────────────────────────────────
+  # The fact holds square metres ("8 m²") and is left out when there is none.
+  balcony_raw <- get_fact(c("Balkong/Terrasse", "Balkong", "Terrasse"))
+  has_balcony <- if (length(html_elements(doc, "dt")) == 0) NA_integer_
+                 else as.integer(!is.na(balcony_raw) &&
+                                 !grepl("^(nei|0)\\b", tolower(balcony_raw)))
 
   complete_detail(
     list(title = title, price = price, size_sqm = size_sqm, rooms = rooms,
@@ -637,7 +550,8 @@ scrape_listing_detail <- function(finn_id) {
          property_type = property_type, year_built = year_built,
          description = description, broker = broker,
          floor = floor, has_balcony = has_balcony,
-         area = extract_area(doc))
+         area = extract_area(doc), bedrooms = bedrooms,
+         plot_sqm = plot_sqm, size_internal = size_internal)
   )
 }
 
@@ -645,48 +559,54 @@ scrape_listing_detail <- function(finn_id) {
 message("Starter finn.no-henting — ", Sys.time())
 
 new_rows        <- list()
-stop_early      <- FALSE
-seen_only_pages <- 0L
+cards           <- list()         # every search card, also for ads we know
 seen_ids        <- character(0)   # everything on the search pages = still for sale
 
-for (pg in seq_len(MAX_PAGES)) {
-  if (stop_early) break
-
-  page_df <- scrape_search_page(pg)
-  if (is.null(page_df) || nrow(page_df) == 0) {
-    message("  Ingen resultater på side ", pg, " — stopper.")
-    # Nothing at all on the very first page means finn.no blocked us or changed
-    # its HTML — not that Oslo ran out of flats for sale. Flag it, but carry on:
-    # the backfill and the export below still have work to do on existing rows.
-    if (pg == 1L) {
-      scrape_degraded <- TRUE
-      cat("::warning::Ingen annonser pa forste sokeside - finn.no kan ha endret HTML eller blokkert oss.\n")
+collect_search <- function(base_url, max_pages, stop_when_seen) {
+  seen_only_pages <- 0L
+  for (pg in seq_len(max_pages)) {
+    page_df <- scrape_search_page(pg, base_url)
+    if (is.null(page_df) || nrow(page_df) == 0) {
+      message("  Ingen resultater på side ", pg, " — stopper.")
+      # Nothing at all on the first page means finn.no blocked us or changed its
+      # HTML. Flag it, but carry on: the steps below work on existing rows.
+      if (pg == 1L) {
+        scrape_degraded <<- TRUE
+        cat("::warning::Ingen annonser pa forste sokeside - finn.no kan ha endret HTML eller blokkert oss.\n")
+      }
+      return(invisible())
     }
-    break
-  }
 
-  seen_ids <- unique(c(seen_ids, page_df$finn_id))
-  novel <- page_df[!page_df$finn_id %in% existing_ids, ]
-  message("  Side ", pg, ": ", nrow(page_df), " annonser, ",
-          nrow(novel), " nye (ikke i DB ennå)")
+    novel <- page_df[!page_df$finn_id %in% c(existing_ids, seen_ids), ]
+    fresh <- setdiff(page_df$finn_id, seen_ids)
+    seen_ids <<- c(seen_ids, fresh)
+    cards    <<- c(cards, list(page_df[page_df$finn_id %in% fresh, ]))
+    message("  Side ", pg, ": ", nrow(page_df), " annonser, ",
+            nrow(novel), " nye (ikke i DB ennå)")
 
-  if (nrow(novel) == 0) {
-    # finn.no intermittently serves a reduced page (we have seen 3 cards where
-    # another request returned 51). One all-seen page is therefore not proof we
-    # have caught up — only stop once two in a row bring nothing new.
-    seen_only_pages <- seen_only_pages + 1L
-    message("  Alle annonser allerede sett (", seen_only_pages, " side(r) på rad).")
-    if (seen_only_pages >= 2L) {
-      message("  Stopper paginering.")
-      stop_early <- TRUE
+    if (nrow(novel) > 0) {
+      seen_only_pages <- 0L
+      new_rows <<- c(new_rows, list(novel[!duplicated(novel$finn_id), ]))
+    } else {
+      # finn.no now and then serves a reduced page, so one all-seen page is not
+      # proof that we have caught up; two in a row is.
+      seen_only_pages <- seen_only_pages + 1L
+      if (stop_when_seen && seen_only_pages >= 2L) {
+        message("  To sider på rad uten noe nytt — stopper paginering.")
+        return(invisible())
+      }
     }
-  } else {
-    seen_only_pages <- 0L
-    new_rows <- c(new_rows, list(novel))
+    Sys.sleep(PAGE_SLEEP)
   }
-
-  Sys.sleep(PAGE_SLEEP)
 }
+
+# Houses first, so they are secured if finn.no cuts us off later in the run.
+# Every page is read, also when all ads are known: showing up here is what
+# confirms that a house is still for sale.
+message("Søk 1: hus ", HOUSE_PRICE_MIN / 1e6, "–", HOUSE_PRICE_MAX / 1e6, " M NOK")
+collect_search(HOUSE_SEARCH_URL, HOUSE_MAX_PAGES, stop_when_seen = FALSE)
+message("Søk 2: alle boliger")
+collect_search(BASE_SEARCH_URL, MAX_PAGES, stop_when_seen = TRUE)
 
 if (length(new_rows) > 0) {
   search_results <- bind_rows(new_rows)
@@ -708,30 +628,37 @@ if (length(new_rows) > 0) {
     message("  [", i, "/", nrow(search_results), "] finn_id=", row$finn_id)
 
     status <- tryCatch({
-      detail <- scrape_listing_detail(row$finn_id)
+      detail <- scrape_listing_detail(row$finn_id, row$url)
 
-      # Prefer search-result values when available; fall back to detail-page values.
-      # (Search results page is often JS-rendered, so most fields arrive as NA.)
-      final_title   <- if (!is.na(row$title))    row$title    else detail$title
-      final_price   <- if (!is.na(row$price))    row$price    else detail$price
-      final_size    <- if (!is.na(row$size_sqm)) row$size_sqm else detail$size_sqm
-      final_rooms   <- if (!is.na(row$rooms))    row$rooms    else detail$rooms
-      final_address <- if (!is.na(row$address) && nchar(row$address) > 0)
-                         row$address else detail$address
+      # The ad itself is the better source; the card fills in what it lacks.
+      # That is mostly new-build projects, whose ads have no fact table. (The
+      # size on the card is BRA-i, so it only stands in for a missing size.)
+      either <- function(a, b) if (is.na(a)) b else a
+      final_title    <- either(row$title, detail$title)
+      final_price    <- either(detail$price, row$price)
+      final_size     <- either(detail$size_sqm, row$size_card)
+      final_rooms    <- detail$rooms
+      final_type     <- either(detail$property_type, row$property_type)
+      final_bedrooms <- either(detail$bedrooms, row$bedrooms)
+      final_address  <- if (!is.na(row$address) && nzchar(row$address))
+                          row$address else detail$address
 
       dbExecute(con, "
         INSERT OR IGNORE INTO listings
           (finn_id, title, price, size_sqm, rooms, address,
            neighborhood, property_type, year_built, description,
-           broker, url, scraped_at, floor, has_balcony, area)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           broker, url, scraped_at, floor, has_balcony, area,
+           bedrooms, plot_sqm, size_internal, details_checked_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params = list(
           db_val(row$finn_id), db_val(final_title), db_val(final_price),
           db_val(final_size), db_val(final_rooms), db_val(final_address),
-          db_val(detail$neighborhood), db_val(detail$property_type),
+          db_val(detail$neighborhood), db_val(final_type),
           db_val(detail$year_built), db_val(detail$description),
           db_val(detail$broker), db_val(row$url), scraped_at,
-          db_val(detail$floor), db_val(detail$has_balcony), db_val(detail$area)
+          db_val(detail$floor), db_val(detail$has_balcony), db_val(detail$area),
+          db_val(final_bedrooms), db_val(detail$plot_sqm), db_val(detail$size_internal),
+          if (detail_is_empty(detail)) NA_character_ else scraped_at
         )
       )
 
@@ -778,121 +705,57 @@ if (length(new_rows) > 0) {
 total <- dbGetQuery(con, "SELECT COUNT(*) AS n FROM listings")$n
 message("\nTotalt annonser i DB: ", total)
 
-# ── Backfill existing listings that are missing core data ─────────────────────
-# The search-results page stopped returning metadata (JS rendering), so old
-# listings in the DB have NULL price / size_sqm. Re-fetch their detail pages
-# to fill in the gaps. Cap at 60 per run to stay within CI time limits.
-BACKFILL_BATCH <- 300L
+# ── Complete listings the parser has not read properly yet ────────────────────
+# Reads each ad that may still be for sale once more with the current parser, to
+# fill in text, bedrooms, plot, balcony and anything else that is missing.
+# details_checked_at makes it once per ad: new-build project ads never show a
+# price, and used to be re-fetched on every single run because of it.
+BACKFILL_BATCH <- as.integer(Sys.getenv("FINN_BACKFILL_BATCH", "300"))
 
-needs_backfill <- dbGetQuery(con, paste0(
-  "SELECT finn_id FROM listings
-   WHERE (price IS NULL OR size_sqm IS NULL)
-     AND scraped_at IS NOT NULL
-   ORDER BY scraped_at DESC
-   LIMIT ", BACKFILL_BATCH
+needs_details <- dbGetQuery(con, paste0(
+  "SELECT finn_id, url FROM listings
+    WHERE details_checked_at IS NULL
+      AND COALESCE(status, 'active') = 'active'
+    ORDER BY COALESCE(", HOUSE_SQL, ", 0) DESC, scraped_at DESC
+    LIMIT ", BACKFILL_BATCH
 ))
 
-if (nrow(needs_backfill) > 0) {
-  message("\nEtterlyser ", nrow(needs_backfill),
-          " eksisterende annonser som mangler pris/størrelse...")
-  consecutive_failures <- 0L
-  for (i in seq_len(nrow(needs_backfill))) {
-    fid <- needs_backfill$finn_id[i]
-    message("  [", i, "/", nrow(needs_backfill), "] etterlys finn_id=", fid)
-    d <- tryCatch(scrape_listing_detail(fid), error = function(e) NULL)
+if (nrow(needs_details) > 0) {
+  message("\nLeser ", nrow(needs_details), " eksisterende annonser på nytt...")
+  mark_checked <- function(ids) for (id in ids)
+    dbExecute(con, "UPDATE listings SET details_checked_at = ? WHERE finn_id = ?",
+              params = list(format(Sys.time(), "%Y-%m-%dT%H:%M:%S"), id))
+  # Empty answers are only marked as done once a later ad has answered, so being
+  # blocked does not write off the ads we were asking for at the time.
+  empty_run <- character(0)
+  n_filled  <- 0L
 
-    if (is.null(d) || detail_is_empty(d)) {
-      consecutive_failures <- consecutive_failures + 1L
-      if (consecutive_failures >= MAX_CONSECUTIVE_FAILURES) {
-        # Expected, not a degraded run: this queue is sorted oldest-data-first
-        # and is full of ads that have since been delisted, so their detail
-        # pages are legitimately empty. Stop early to save the fetches, but do
-        # not cry wolf — scrape_degraded is reserved for actually being blocked.
-        message("  ", consecutive_failures, " tomme svar på rad (trolig avpubliserte",
-                " annonser) — avbryter etterlysingen etter ", i, " av ",
-                nrow(needs_backfill), ".")
+  for (i in seq_len(nrow(needs_details))) {
+    fid <- needs_details$finn_id[i]
+    d <- tryCatch(scrape_listing_detail(fid, needs_details$url[i]), error = function(e) empty_detail())
+    if (detail_is_empty(d)) {
+      empty_run <- c(empty_run, fid)
+      if (length(empty_run) >= MAX_CONSECUTIVE_FAILURES) {
+        message("  ", length(empty_run), " tomme svar på rad — avbryter.")
         break
       }
-      Sys.sleep(DETAIL_SLEEP)
-      next
-    }
-    consecutive_failures <- 0L
-
-    tryCatch(dbExecute(con, "
-      UPDATE listings SET
-        title         = COALESCE(title,         ?),
-        price         = COALESCE(price,         ?),
-        size_sqm      = COALESCE(size_sqm,      ?),
-        rooms         = COALESCE(rooms,         ?),
-        address       = COALESCE(address,       ?),
-        neighborhood  = COALESCE(neighborhood,  ?),
-        property_type = COALESCE(property_type, ?),
-        year_built    = COALESCE(year_built,    ?),
-        description   = COALESCE(description,   ?),
-        broker        = COALESCE(broker,        ?),
-        floor         = COALESCE(floor,         ?),
-        has_balcony   = COALESCE(has_balcony,   ?),
-        area          = COALESCE(area,          ?)
-      WHERE finn_id = ?",
-      params = list(
-        db_val(d$title), db_val(d$price), db_val(d$size_sqm), db_val(d$rooms),
-        db_val(d$address), db_val(d$neighborhood), db_val(d$property_type),
-        db_val(d$year_built), db_val(d$description), db_val(d$broker),
-        db_val(d$floor), db_val(d$has_balcony), db_val(d$area),
-        fid
-      )
-    ), error = function(e) {
-      message("    Kunne ikke oppdatere ", fid, " — ", conditionMessage(e))
-    })
-    Sys.sleep(DETAIL_SLEEP)
-  }
-  message("  Etterlysing ferdig.")
-}
-
-# ── Backfill floor + balcony for existing listings ────────────────────────────
-FLOOR_BACKFILL_BATCH <- 150L
-
-needs_floor <- dbGetQuery(con, paste0(
-  "SELECT finn_id FROM listings
-   WHERE floor IS NULL AND has_balcony IS NULL
-     AND scraped_at IS NOT NULL
-   ORDER BY scraped_at DESC
-   LIMIT ", FLOOR_BACKFILL_BATCH
-))
-
-if (nrow(needs_floor) > 0) {
-  message("\nEtterlyser etasje/balkong for ", nrow(needs_floor), " annonser...")
-  consecutive_failures <- 0L
-  for (i in seq_len(nrow(needs_floor))) {
-    fid <- needs_floor$finn_id[i]
-    message("  [", i, "/", nrow(needs_floor), "] etterlys finn_id=", fid)
-    d <- tryCatch(scrape_listing_detail(fid), error = function(e) NULL)
-
-    if (is.null(d) || detail_is_empty(d)) {
-      consecutive_failures <- consecutive_failures + 1L
-      if (consecutive_failures >= MAX_CONSECUTIVE_FAILURES) {
-        # Same as above: delisted ads, not a blocked scraper.
-        message("  ", consecutive_failures, " tomme svar på rad (trolig avpubliserte",
-                " annonser) — avbryter etterlysingen etter ", i, " av ",
-                nrow(needs_floor), ".")
-        break
-      }
-      Sys.sleep(DETAIL_SLEEP)
-      next
-    }
-    consecutive_failures <- 0L
-
-    if (!is.na(d$floor) || !is.na(d$has_balcony)) {
-      tryCatch(dbExecute(con,
-        "UPDATE listings SET floor = ?, has_balcony = ? WHERE finn_id = ?",
-        params = list(db_val(d$floor), db_val(d$has_balcony), fid)
-      ), error = function(e) {
-        message("    Kunne ikke oppdatere etasje/balkong for ", fid, " — ", conditionMessage(e))
-      })
+    } else {
+      tryCatch({
+        fields <- names(empty_detail())
+        dbExecute(con, paste0(
+          "UPDATE listings SET ",
+          paste0(fields, " = COALESCE(", fields, ", ?)", collapse = ", "),
+          " WHERE finn_id = ?"),
+          params = c(unname(d[fields]), list(fid)))
+        mark_checked(c(empty_run, fid))
+        n_filled <- n_filled + 1L
+      }, error = function(e) message("    Kunne ikke oppdatere ", fid, " — ",
+                                     conditionMessage(e)))
+      empty_run <- character(0)
     }
     Sys.sleep(DETAIL_SLEEP)
   }
-  message("  Etasje/balkong-etterlysing ferdig.")
+  message("  Ferdig: ", n_filled, " annonser oppdatert.")
 }
 
 # ── Salgsstatus ───────────────────────────────────────────────────────────────
@@ -917,11 +780,37 @@ if (length(seen_ids) > 0) {
   message("\nMarkerte ", length(seen_ids), " annonser fra søkeresultatene som aktive.")
 }
 
+# A changed asking price is worth knowing about when you are buying.
+# price_first remembers what the home was first listed for.
+update_price <- function(fid, price) {
+  if (is.na(price)) return(invisible())
+  tryCatch(dbExecute(con, "
+    UPDATE listings SET price_first = COALESCE(price_first, price), price = ?
+     WHERE finn_id = ? AND price IS NOT NULL AND price <> ?",
+    params = list(price, fid, price)),
+    error = function(e) message("    Kunne ikke lagre pris for ", fid, " — ",
+                                conditionMessage(e)))
+}
+
+# The search cards carry price and type for free, for known ads as well.
+if (length(cards) > 0) {
+  cards <- bind_rows(cards)
+  for (i in seq_len(nrow(cards))) {
+    k <- cards[i, ]
+    update_price(k$finn_id, k$price)
+    dbExecute(con, "
+      UPDATE listings SET price = COALESCE(price, ?), size_sqm = COALESCE(size_sqm, ?),
+             property_type = COALESCE(property_type, ?), bedrooms = COALESCE(bedrooms, ?)
+       WHERE finn_id = ?",
+      params = list(k$price, k$size_card, k$property_type, k$bedrooms, k$finn_id))
+  }
+}
+
 # Bounded per run so a CI job stays inside its time budget; raise it with
 # FINN_STATUS_BATCH for a one-off local sweep of the whole backlog.
-STATUS_BATCH <- suppressWarnings(as.integer(Sys.getenv("FINN_STATUS_BATCH", "300")))
-if (is.na(STATUS_BATCH)) STATUS_BATCH <- 300L
-STATUS_RECHECK_DAYS <- 14L
+STATUS_BATCH <- suppressWarnings(as.integer(Sys.getenv("FINN_STATUS_BATCH", "500")))
+if (is.na(STATUS_BATCH)) STATUS_BATCH <- 500L
+STATUS_RECHECK_DAYS <- 12L  # just under the two weeks between runs
 # FINN_STATUS_FORCE=1 re-checks everything that is not already sold/gone,
 # ignoring the recency rule. For one-off sweeps after the check itself changes
 # (e.g. when Inaktiv detection was added and every 'active' needed revisiting).
@@ -935,10 +824,12 @@ stale_clause <- if (STATUS_FORCE) {
 }
 
 needs_status <- dbGetQuery(con, paste0(
-  "SELECT finn_id FROM listings
+  "SELECT finn_id, url FROM listings
     WHERE status IS NULL
        OR (status NOT IN ('sold', 'gone') AND (", stale_clause, "))
-    ORDER BY (status IS NOT NULL), status_checked_at
+       -- a house that was missing from the search just now has probably been sold
+       OR (status = 'active' AND ", HOUSE_SQL, " AND status_checked_at < '", status_now, "')
+    ORDER BY COALESCE(", HOUSE_SQL, ", 0) DESC, (status IS NOT NULL), status_checked_at
     LIMIT ", STATUS_BATCH
 ))
 
@@ -950,7 +841,7 @@ if (nrow(needs_status) > 0) {
 
   for (i in seq_len(nrow(needs_status))) {
     fid <- needs_status$finn_id[i]
-    res <- check_listing_status(fid)
+    res <- check_listing_status(fid, needs_status$url[i])
     st  <- res$status
 
     # The area rides along on the same request, so store it whenever we got one
@@ -963,6 +854,8 @@ if (nrow(needs_status) > 0) {
       }, error = function(e) message("    Kunne ikke lagre område for ", fid,
                                      " — ", conditionMessage(e)))
     }
+
+    if (identical(st, "active")) update_price(fid, res$price)
 
     if (is.na(st)) {
       # Unknown: leave the stored status alone rather than guessing.
@@ -1002,7 +895,7 @@ message("Annonser som fortsatt er til salgs: ", total_active, " av ",
         dbGetQuery(con, "SELECT COUNT(*) AS n FROM listings")$n)
 
 # ── Export CSV snapshot so the Quarto page can render even before classify.R ──
-n_exported <- export_snapshot()
+n_exported <- export_snapshot(con)
 
 if (scrape_degraded) {
   message("\nStatus: DELVIS — noe av skrapingen mislyktes, men alt vi fikk er lagret.")

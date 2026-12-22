@@ -34,7 +34,7 @@ page-layout: full
     </div>
   </a>
 
-  <a class="project-card" href="opportunity-scanner.html">
+  <div class="project-card">
     
     <h3>Opportunity Scanner</h3>
     <p>Cross-market ML signal scanner covering major indices. Uses ensemble predictions from multiple models with temporal cross-validation to avoid lookahead bias.</p>
@@ -44,9 +44,9 @@ page-layout: full
       <span class="tag">Yahoo Finance</span>
       <span class="tag">OSEBX</span>
     </div>
-  </a>
+  </div>
 
-  <a class="project-card" href="tidytuesday.html">
+  <div class="project-card">
     
     <h3>TidyTuesday Analyses</h3>
     <p>Weekly data visualizations and analyses from the TidyTuesday community challenge. Showcasing ggplot2, R data wrangling, and creative visualization approaches.</p>
@@ -56,7 +56,7 @@ page-layout: full
       <span class="tag">R</span>
       <span class="tag">data viz</span>
     </div>
-  </a>
+  </div>
 
 </div>
 ```
