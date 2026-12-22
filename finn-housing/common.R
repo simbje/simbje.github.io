@@ -88,6 +88,11 @@ migrate_db <- function(con) {
   for (nm in setdiff(names(columns), have))
     dbExecute(con, paste("ALTER TABLE listings ADD COLUMN", nm, columns[[nm]]))
 
+  # Listings sent to the Message Batches API whose labels are not collected yet
+  dbExecute(con, "CREATE TABLE IF NOT EXISTS ai_pending (
+    batch_id TEXT, custom_id TEXT, pos INTEGER, finn_id TEXT,
+    described INTEGER, submitted_at TEXT)")
+
   # One-time data repair, guarded by user_version so it never runs twice.
   if (dbGetQuery(con, "PRAGMA user_version")[[1]] < 1) {
     rows <- dbGetQuery(con, "SELECT finn_id, description FROM listings WHERE description IS NOT NULL")
