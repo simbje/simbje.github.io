@@ -17,6 +17,9 @@ create_history_tables <- function(con) {
     off_since TEXT,       -- NULL while live
     periods TEXT,         -- JSON [[from, to], ...] of the days it was live
     checked_at TEXT)")
+  # Asking price without fees and shared debt: what a sale price compares with
+  for (nm in setdiff(c("asking", "debt"), dbListFields(con, "ad_history")))
+    dbExecute(con, paste("ALTER TABLE ad_history ADD COLUMN", nm, "INTEGER"))
   # One row each time an asking price differs from the one before
   dbExecute(con, "CREATE TABLE IF NOT EXISTS price_log (
     finn_id TEXT, seen_at TEXT, price INTEGER, PRIMARY KEY (finn_id, seen_at))")
@@ -105,7 +108,12 @@ read_ad_history <- function(doc) {
     paste(num("landNumber"), num("titleNumber"), num("leaseholdNumber"),
           num("sectionNumber"), num("partOwnershipNumber"), sep = "/")
 
-  list(unit_key = unit, published_at = p$from[1], sold_at = sold_at,
+  price  <- page_object(a, c("suggestion", "total", "currency"))
+  amount <- function(x) if (is.numeric(x) && length(x) == 1) as.integer(x) else NA_integer_
+
+  list(asking = amount(price$suggestion),
+       debt = if (is.null(price)) NA_integer_ else max(0L, amount(price$collectiveDebt), na.rm = TRUE),
+       unit_key = unit, published_at = p$from[1], sold_at = sold_at,
        off_since = last,
        periods = as.character(jsonlite::toJSON(as.matrix(p), na = "null")))
 }
@@ -115,14 +123,17 @@ remember_history <- function(con, finn_id, doc) {
   tryCatch({
     h <- read_ad_history(doc)
     # A row even when there was nothing to read, so it is not asked for forever
-    if (is.null(h)) h <- list(unit_key = NA, published_at = NA, sold_at = NA, off_since = NA, periods = NA)
-    dbExecute(con, "INSERT INTO ad_history VALUES (?, ?, ?, ?, ?, ?, ?)
+    if (is.null(h)) h <- list(asking = NA, debt = NA, unit_key = NA, published_at = NA, sold_at = NA, off_since = NA, periods = NA)
+    dbExecute(con, "INSERT INTO ad_history
+        (finn_id, unit_key, published_at, sold_at, off_since, periods, asking, debt, checked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(finn_id) DO UPDATE SET
         unit_key = COALESCE(excluded.unit_key, unit_key),
         published_at = COALESCE(excluded.published_at, published_at),
         sold_at = excluded.sold_at, off_since = excluded.off_since,
-        periods = COALESCE(excluded.periods, periods), checked_at = excluded.checked_at",
-      params = unname(c(list(finn_id), h[c("unit_key", "published_at", "sold_at", "off_since", "periods")],
+        periods = COALESCE(excluded.periods, periods),
+        asking = COALESCE(excluded.asking, asking), debt = COALESCE(excluded.debt, debt), checked_at = excluded.checked_at",
+      params = unname(c(list(finn_id), h[c("unit_key", "published_at", "sold_at", "off_since", "periods", "asking", "debt")],
                         list(format(Sys.time(), "%Y-%m-%dT%H:%M:%S")))))
     !is.na(h$published_at)
   }, error = function(e) {
@@ -176,4 +187,62 @@ link_homes <- function(d, house_types) {
     }
   }
   home
+}
+
+# ── Registered sales ──────────────────────────────────────────────────────────
+# finn.no lists the registered sales of each home on a page of its own. A sale
+# turns up there some weeks or months after the ad was marked as sold.
+create_sales_tables <- function(con) {
+  dbExecute(con, "CREATE TABLE IF NOT EXISTS registered_sales (
+    finn_id TEXT, registered_on TEXT, price INTEGER,
+    PRIMARY KEY (finn_id, registered_on, price))")
+  # exact = 0 when the list may cover other flats in the same housing co-op
+  dbExecute(con, "CREATE TABLE IF NOT EXISTS sales_checked (
+    finn_id TEXT PRIMARY KEY, checked_at TEXT, exact INTEGER)")
+}
+
+read_registered_sales <- function(doc) {
+  text  <- gsub("[[:space:]\u00a0]+", " ", rvest::html_text(doc))
+  owned <- sub("^.*Eieform ?: ?([A-Za-z]+).*$", "\\1", text)
+  if (owned == text) return(NULL)   # not the page we expected
+  rows  <- rvest::html_elements(doc, "tbody tr")
+  cells <- lapply(rows, function(r) rvest::html_text(rvest::html_elements(r, "td")))
+  cells <- Filter(function(x) length(x) == 2 && grepl("^\\d{2}\\.\\d{2}\\.\\d{4}$", trimws(x[1])), cells)
+  day   <- vapply(cells, function(x) format(as.Date(trimws(x[1]), "%d.%m.%Y")), "")
+  price <- vapply(cells, function(x) as.numeric(gsub("[^0-9]", "", x[2])), 0)
+  list(exact = as.integer(grepl("^Selveier", owned) || grepl("Andelsnummer ?: ?[0-9]", text)),
+       sales = data.frame(registered_on = day, price = price)[!is.na(price) & price > 0, ])
+}
+
+save_registered_sales <- function(con, finn_id, found) {
+  for (i in seq_len(nrow(found$sales)))
+    dbExecute(con, "INSERT OR IGNORE INTO registered_sales VALUES (?, ?, ?)",
+              params = list(finn_id, found$sales$registered_on[i], found$sales$price[i]))
+  dbExecute(con, "INSERT OR REPLACE INTO sales_checked VALUES (?, ?, ?)",
+            params = list(finn_id, format(Sys.time(), "%Y-%m-%dT%H:%M:%S"), found$exact))
+}
+
+# Per ad: the sale that ended it, and what the seller once paid. Left empty when
+# it is not clear that a registered sale is this one.
+REGISTERED_WITHIN <- 300
+sale_prices <- function(con, d) {
+  s <- dbGetQuery(con, "SELECT r.* FROM registered_sales r JOIN sales_checked c USING (finn_id)
+                         WHERE c.exact = 1 ORDER BY registered_on")
+  s <- split(s, s$finn_id)
+  out <- lapply(seq_along(d$finn_id), function(i) {
+    x <- s[[d$finn_id[i]]]
+    res <- list(sold_price = NA_real_, bought_price = NA_real_, bought_on = NA_character_)
+    if (is.null(x) || is.na(d$published_at[i])) return(res)
+    before <- x[x$registered_on < d$published_at[i], ]
+    if (nrow(before) > 0) res[c("bought_price", "bought_on")] <- before[nrow(before), c("price", "registered_on")]
+    if (!is.na(d$sold_at[i]) && !is.na(d$asking[i])) {
+      wait <- as.numeric(as.Date(x$registered_on) - as.Date(d$sold_at[i]))
+      hit  <- unique(x$price[wait >= 0 & wait <= REGISTERED_WITHIN])
+      # Far off the asking price means a part share, or shared debt counted in
+      if (length(hit) == 1 && hit > 0.7 * d$asking[i] && hit < 1.5 * d$asking[i]) res$sold_price <- hit
+    }
+    res
+  })
+  data.frame(sold_price = vapply(out, `[[`, 0, "sold_price"), bought_price = vapply(out, function(o) as.numeric(o$bought_price), 0),
+             bought_on = vapply(out, `[[`, "", "bought_on"))
 }

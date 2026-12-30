@@ -61,13 +61,13 @@ raw <- raw |>
   (\(d) {
     for (col in c("broker", "standard", "standard_confidence", "standard_reasoning",
                   "status", "area", "home_id", "published_at", "sold_at", "off_since",
-                  "periods", "history_checked_at")) {
+                  "periods", "history_checked_at", "bought_on")) {
       if (!col %in% names(d)) d[[col]] <- NA_character_
     }
     for (col in c("floor", "has_balcony", "bedrooms", "plot_sqm", "size_internal",
                   "price_first", "has_text", "new_bath", "new_kitchen", "full_reno", "surfaces",
                   "needs_work", "elevator", "balcony", "fireplace", "parking",
-                  "top_floor", "view")) {
+                  "top_floor", "view", "asking", "sold_price", "bought_price")) {
       if (!col %in% names(d)) d[[col]] <- NA_integer_
     }
     d
@@ -119,10 +119,11 @@ homes <- df |>
     price_now   = last(as.numeric(price)),
     new_broker  = n_distinct(broker, na.rm = TRUE) > 1,
     property_type = last(property_type), size_sqm = last(size_sqm), address = last(address),
-    url = last(url),
+    url = last(url), asking = last(as.numeric(asking)), sold_price = last(as.numeric(sold_price)),
     .groups = "drop") |>
   mutate(days = as.numeric(coalesce(sold_on, checked) - first_live),
-         change = price_now / price_start - 1)
+         change = price_now / price_start - 1,
+         vs_asking = sold_price / asking - 1)
 
 # ── Value-for-money score (vektet: nabolag + standard + kategori) ─────────────
 # ref_psqm = (neighbourhood_median + standard_median + category_median) / 3
@@ -396,6 +397,8 @@ house_cards <- function(d) {
                                                           if (h$restarts > 1) paste0(" ", h$restarts, " ganger, sist"),
                                                           " ", format(h$last_live, "%d.%m.%Y"))),
         if (!is.na(h$days)) tg$span(class = if (h$slow) "is-again", paste(num(h$days), "dager til salgs")),
+        if (!is.na(h$bought_price)) tg$span(paste0("Selger betalte ", num(h$bought_price / 1e6, 2), " mill. i ",
+                                                    substr(h$bought_on, 1, 4))),
         if (!is.na(h$standard)) tg$span(unname(coalesce(STANDARD_NO[h$standard], h$standard))),
         if (isTRUE(h$new_kitchen == 1)) tg$span("Nyere kjøkken"),
         if (isTRUE(h$new_bath == 1)) tg$span("Nyere bad"),
@@ -617,6 +620,58 @@ again_now |>
 close_group()
 ```
 
+### Hva blir de solgt for?
+
+```{r sold-price}
+sold_known <- homes |>
+  filter(!is.na(vs_asking)) |>
+  mutate(kind  = if_else(property_type %in% HOUSE_TYPES, "Hus", "Leilighet 40–70 m²"),
+         speed = if_else(days <= 30, "solgt innen 30 dager", "brukte lenger tid"))
+HAVE_SOLD <- nrow(sold_known) >= 10
+signed <- function(x) paste0(if_else(x > 0, "+", ""), number(100 * x, 0.1, decimal.mark = ",", style_negative = "minus"), " %")
+if (HAVE_SOLD) {
+  cat("Tinglyst salgspris sammenlignet med siste prisantydning, uten omkostninger og fellesgjeld:\n\n")
+  sold_known |>
+    group_by(kind, speed) |>
+    summarise(n = n(), mid = median(vs_asking), below = mean(vs_asking < 0), .groups = "drop") |>
+    filter(n >= 5) |>
+    arrange(kind, desc(speed)) |>
+    transmute(Bolig = paste0(kind, ", ", speed), Antall = n, `Mot pris­antydning` = signed(mid),
+              `Solgt under` = pct_no(below)) |>
+    knitr::kable(align = "lrrr") |> print()
+  cat("\n\nGrupper med få boliger gir bare en pekepinn.\n\n")
+  raw('<details class="home-group"><summary><span class="home-group-name">Boliger med kjent salgspris</span>',
+      '<span class="home-group-info">', nrow(sold_known), " solgt</span></summary>")
+} else {
+  cat("Vises når nok salg er tinglyst.\n")
+}
+```
+
+```{r sold-table}
+#| eval: !expr HAVE_SOLD
+sold_known |>
+  arrange(desc(sold_on)) |>
+  transmute(
+    Bolig = paste0('<a href="', url, '" target="_blank" rel="noopener">',
+                   htmltools::htmlEscape(str_remove(coalesce(address, "Vis annonse"), ", Oslo$")), "</a>"),
+    Type = factor(property_type), `m²` = size_sqm,
+    `Pris­antydning` = asking / 1e6, `Solgt for` = sold_price / 1e6, Forskjell = vs_asking,
+    Dager = days, `På nytt` = restarts, `Solgt` = sold_on) |>
+  datatable(escape = FALSE, rownames = FALSE, class = "compact stripe hover",
+            options = list(dom = "ftip", pageLength = 10, scrollX = TRUE, order = list(),
+                           language = list(search = "Søk", info = "Viser _START_–_END_ av _TOTAL_",
+                                           infoFiltered = " (filtrert fra _MAX_)", infoEmpty = "Ingen boliger",
+                                           zeroRecords = "Ingen treff",
+                                           paginate = list(previous = "Forrige", `next` = "Neste")))) |>
+  formatCurrency(4:5, currency = "", mark = " ", dec.mark = ",", digits = 2) |>
+  formatPercentage("Forskjell", 1, dec.mark = ",")
+```
+
+```{r sold-close}
+#| eval: !expr HAVE_SOLD
+close_group()
+```
+
 ::: {.callout-note appearance="minimal" collapse="true"}
 #### Slik er dette beregnet
 
@@ -624,7 +679,9 @@ close_group()
 
 **Salgstiden** går fra første publisering til annonsen ble merket solgt. Usolgte og trukne boliger er med som ikke solgt. Tabellen bygger på `r if (HAVE_SALE) sum(sapply(sale_time, function(x) x$n)) else 0` boliger. Datoene er foreløpig lest for `r format(sum(!is.na(df$published_at) & df$published_at != ""), big.mark = " ")` av `r format(nrow(df), big.mark = " ")` annonser, og resten kommer etter hvert. Alle hus utenom nybygg er med.
 
-**Prisene** ser vi bare når vi henter annonsene, annenhver uke. Første pris er den første vi så, så tidligere kutt kan mangle. Endelig salgspris er ikke med her. Den blir synlig under «Hva er denne boligen solgt for tidligere?» i annonsen når salget er tinglyst, ofte noen måneder etter salget.
+**Prisene** ser vi bare når vi henter annonsene, annenhver uke. Første pris er den første vi så, så tidligere kutt kan mangle. 
+
+**Salgsprisene** er tinglyste salg, som kommer noen uker til noen måneder etter at boligen ble solgt. De hentes for hus i prisklassen over og leiligheter på 40–70 m², litt for hver gang. Salg som ikke sikkert gjelder boligen, eller som avviker svært mye fra prisantydningen, er utelatt.
 :::
 
 ---

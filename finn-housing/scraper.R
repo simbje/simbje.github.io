@@ -900,6 +900,47 @@ if (nrow(needs_status) > 0) {
   message("  Områder hentet: ", n_areas)
 }
 
+# ── Registered sale prices ────────────────────────────────────────────────────
+# For houses in the price range and flats of 40–70 m². At most SOLD_BATCH pages per
+# run. Houses for sale are looked up once, for what the seller paid. Sold homes
+# are looked up from six weeks after the sale and then monthly until it is there.
+SOLD_BATCH <- suppressWarnings(as.integer(Sys.getenv("FINN_SOLD_BATCH", "100")))
+if (is.na(SOLD_BATCH)) SOLD_BATCH <- 100L
+
+wanted <- dbGetQuery(con, paste0("
+  SELECT l.finn_id, l.url, h.asking, l.status
+    FROM listings l JOIN ad_history h USING (finn_id) LEFT JOIN sales_checked c USING (finn_id)
+   WHERE l.url NOT LIKE '%/project%'
+     AND ((l.status = 'active' AND ", HOUSE_SQL, " AND c.finn_id IS NULL)
+       OR (l.status = 'sold' AND (", HOUSE_SQL, "
+             OR (l.property_type = 'Leilighet' AND l.size_sqm BETWEEN 40 AND 70))
+           AND julianday('now') - julianday(h.sold_at) BETWEEN 45 AND ", REGISTERED_WITHIN, "
+           AND (c.finn_id IS NULL OR (c.exact = 1 AND julianday('now') - julianday(c.checked_at) > 28))
+           AND NOT EXISTS (SELECT 1 FROM registered_sales r
+                            WHERE r.finn_id = l.finn_id AND r.registered_on >= h.sold_at)))
+   ORDER BY COALESCE(", HOUSE_SQL, ", 0) DESC, l.status, h.sold_at DESC LIMIT ", SOLD_BATCH))
+
+pages <- 0L; failures <- 0L; n_sales <- 0L
+for (i in seq_len(nrow(wanted))) {
+  fid <- wanted$finn_id[i]
+  # Sold ads are not read again, so an asking price we lack takes a page of its own
+  need_ad <- wanted$status[i] == "sold" && is.na(wanted$asking[i])
+  if (pages + 1L + need_ad > SOLD_BATCH) break
+  if (need_ad) { check_listing_status(fid, wanted$url[i]); pages <- pages + 1L; Sys.sleep(DETAIL_SLEEP) }
+  found <- tryCatch(read_registered_sales(fetch_html(
+    paste0("https://www.finn.no/realestate/ownershiphistory.html?finnkode=", fid))), error = function(e) NULL)
+  pages <- pages + 1L
+  if (is.null(found)) {
+    failures <- failures + 1L
+    if (failures >= MAX_CONSECUTIVE_FAILURES) { message("  Salgspriser: ingen svar — avbryter."); break }
+  } else {
+    failures <- 0L; n_sales <- n_sales + 1L
+    save_registered_sales(con, fid, found)
+  }
+  Sys.sleep(DETAIL_SLEEP)
+}
+message("Tinglyste salg hentet for ", n_sales, " boliger (", pages, " sider).")
+
 total_active <- dbGetQuery(con, "SELECT COUNT(*) AS n FROM listings WHERE status = 'active'")$n
 message("Annonser som fortsatt er til salgs: ", total_active, " av ",
         dbGetQuery(con, "SELECT COUNT(*) AS n FROM listings")$n)

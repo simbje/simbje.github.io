@@ -33,7 +33,8 @@ EXPORT_COLS <- c(
 )
 
 # From ad_history.R. home_id is shared by all ads for the same home.
-HISTORY_COLS <- c("home_id", "published_at", "sold_at", "off_since", "periods", "history_checked_at")
+HISTORY_COLS <- c("home_id", "published_at", "sold_at", "off_since", "periods", "history_checked_at",
+                  "asking", "debt", "sold_price", "bought_price", "bought_on")
 
 source(file.path(HOUSING_DIR, "ad_history.R"), local = TRUE)
 
@@ -151,6 +152,7 @@ migrate_db <- function(con) {
     described INTEGER, submitted_at TEXT)")
 
   create_history_tables(con)
+  create_sales_tables(con)
 
   # One-time data repair, guarded by user_version so it never runs twice.
   if (dbGetQuery(con, "PRAGMA user_version")[[1]] < 1) {
@@ -180,8 +182,9 @@ export_snapshot <- function(con) {
                                  ", description FROM listings ORDER BY scraped_at DESC, finn_id"))
   h <- dbGetQuery(con, "SELECT * FROM ad_history")
   h <- h[match(snap$finn_id, h$finn_id), ]
-  snap <- cbind(snap, h[c("unit_key", "published_at", "sold_at", "off_since", "periods")],
+  snap <- cbind(snap, h[c("unit_key", "published_at", "sold_at", "off_since", "periods", "asking", "debt")],
                 history_checked_at = h$checked_at)
+  snap <- cbind(snap, sale_prices(con, snap))
   snap$home_id <- link_homes(snap, HOUSE_TYPES)
   # The features go to the page, the long ad texts do not.
   snap <- cbind(snap[c(EXPORT_COLS, HISTORY_COLS)],
