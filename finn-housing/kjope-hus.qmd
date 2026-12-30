@@ -1,0 +1,338 @@
+---
+title: "Kjøpe Hus i Oslo"
+description: "Rekkehus, eneboliger og tomannsboliger til salgs mellom 7,5 og 11 millioner, med mulige kupp, kart og hva lignende hus blir solgt for."
+date: today
+---
+
+{{< include _oppsett.qmd >}}
+
+Sist oppdatert **`r format(last_scrape, "%d.%m.%Y")`**.
+
+## Hus til Salgs: Utvalgte Områder og Resten av Oslo
+
+*Rekkehus, eneboliger og tomannsboliger mellom 7,5 og 11 millioner kroner, inkludert omkostninger og fellesgjeld.*
+
+```{r houses-data}
+# Same limits as common.R, which uses them for the targeted house search.
+HOUSE_PRICE <- c(7.5e6, 11e6)
+HOUSE_NEAR  <- 11.5e6   # favourite areas only: shown, but marked as over the limit
+# The areas shown first. "areas" are finn.no's own names (Holmenkollen, Voksenkollen
+# and Slemdal are filed under Vinderen or Røa); "title" catches ads that finn.no
+# files elsewhere but that name the area at the start of a part of the title.
+FAVOURITES <- list(
+  "Røa, Holmenkollen og Vinderen" = list(areas = c("Røa", "Vinderen"),    title = "røa|holmenkoll|voksen"),
+  "Grefsen og Kjelsås"            = list(areas = "Grefsen - Kjelsås",     title = "grefsen|kjelsås"),
+  "Ekeberg og Bekkelaget"         = list(areas = "Ekeberg - Bekkelaget",  title = "ekeberg|bekkelag")
+)
+favourite_of <- function(area, title) {
+  out <- rep(NA_character_, length(area))
+  for (nm in names(FAVOURITES)) {
+    hit <- area %in% FAVOURITES[[nm]]$areas |
+      str_detect(coalesce(title, ""), regex(paste0("(^|[-–|/])\\W*(", FAVOURITES[[nm]]$title, ")"),
+                                            ignore_case = TRUE))
+    out[is.na(out) & hit] <- nm
+  }
+  out
+}
+
+all_houses <- df |>
+  filter(property_type %in% HOUSE_TYPES, !is.na(price), is.na(size_sqm) | size_sqm > 40)
+
+# What would a house of this size and type normally be listed for in this area?
+# Fitted on every house seen, sold ones included.
+ref_houses <- all_houses |>
+  filter(!is.na(neighborhood), !is.na(size_sqm), price < 40e6) |>
+  mutate(area_grp = fct_lump_min(neighborhood, 8, other_level = "Andre områder"))
+house_fit <- if (nrow(ref_houses) >= 60) {
+  lm(log(price) ~ log(size_sqm) + property_type + area_grp, data = ref_houses)
+}
+
+houses <- all_houses |>
+  filter(status == "active", between(price, HOUSE_PRICE[1], HOUSE_NEAR)) |>
+  mutate(
+    area_grp = if_else(neighborhood %in% levels(ref_houses$area_grp),
+                       neighborhood, "Andre områder"),
+    vs_expected = if (is.null(house_fit)) NA_real_ else
+      price / exp(predict(house_fit, pick(everything()))) - 1,
+    favourite = favourite_of(neighborhood, title)
+  ) |>
+  left_join(select(homes, finn_id, restarts, days, price_start, ads, last_live), by = "finn_id") |>
+  mutate(
+    price_start = coalesce(price_start, as.numeric(price_first), as.numeric(price)),
+    # Signs that the seller is not getting the price they want
+    slow       = coalesce(days >= 90, FALSE),
+    relisted   = coalesce(restarts > 0, FALSE),
+    cut        = price < 0.995 * price_start,
+    struggling = slow + relisted + cut >= 2
+  )
+
+house_table <- function(d) {
+  tbl <- d |>
+    arrange(vs_expected) |>
+    transmute(
+      Bolig = paste0('<div style="min-width:220px"><a href="', url, '" target="_blank" rel="noopener">',
+                     htmltools::htmlEscape(str_trunc(coalesce(title, "Vis annonse"), 70)), "</a><br>",
+                     '<span class="text-muted small">',
+                     htmltools::htmlEscape(str_remove(coalesce(address, ""), ", Oslo$")), "</span></div>"),
+      `Område`    = factor(coalesce(neighborhood, "Ukjent")),
+      Type        = factor(property_type),
+      `Pris (mill.)` = round(price / 1e6, 2),
+      `Mot forventet` = vs_expected,
+      `m²`        = size_sqm,
+      Standard    = factor(standard),
+      `Endret (mill.)` = na_if(round((price - price_start) / 1e6, 2), 0),
+      `Dager til salgs` = days,
+      `Lagt ut på nytt` = na_if(restarts, 0),
+      Soverom     = as.numeric(bedrooms),
+      `Tomt m²`   = as.numeric(plot_sqm),
+      `Byggeår`   = year_built,
+      `Tusen kr/m²` = round(price_sqm / 1000),
+      `Sist sjekket` = checked_date
+    ) |>
+    # Leave out columns nobody has data for yet
+    select(where(~ !all(is.na(.x))))
+
+  dt <- datatable(
+    tbl, escape = FALSE, rownames = FALSE, class = "compact stripe hover",
+    filter = list(position = "top", clear = TRUE),
+    options = list(
+      dom = "tip", pageLength = 15, scrollX = TRUE, order = list(),
+      columnDefs = list(list(width = "230px", targets = 0)),
+      language = list(
+        info         = "Viser _START_–_END_ av _TOTAL_ hus",
+        infoFiltered = " (filtrert fra _MAX_)",
+        infoEmpty    = "Ingen hus",
+        zeroRecords  = "Ingen hus passer filteret",
+        emptyTable   = "Ingen hus i denne prisklassen akkurat nå",
+        paginate     = list(previous = "Forrige", `next` = "Neste")
+      )
+    )
+  )
+  mill <- intersect(c("Pris (mill.)", "Endret (mill.)"), names(tbl))
+  dt <- formatCurrency(dt, mill, currency = "", mark = " ", dec.mark = ",", digits = 2)
+  if ("Mot forventet" %in% names(tbl))
+    dt <- dt |>
+      formatPercentage("Mot forventet", 0) |>
+      formatStyle("Mot forventet",
+                  color = styleInterval(c(-0.05, 0.05), c("#1e7b34", "inherit", "#b02a37")))
+  dt
+}
+
+houses_near  <- houses |> filter(!is.na(favourite), price > HOUSE_PRICE[2])
+houses       <- houses |> filter(price <= HOUSE_PRICE[2])
+houses_fav   <- houses |> filter(!is.na(favourite))
+houses_other <- houses |> filter(is.na(favourite))
+
+# One card per house. Styled by .home-* in assets/styles.scss.
+house_cards <- function(d) {
+  tg  <- htmltools::tags
+  num <- function(x, digits = 0) format(round(x, digits), nsmall = digits, big.mark = "\u00a0",
+                                        decimal.mark = ",", trim = TRUE)
+  fact <- function(value, label) if (!is.na(value))
+    tg$div(class = "home-fact", tg$strong(value), tg$span(label))
+  STANDARD_NO <- c("Luxury finish" = "Luksus", "High standard" = "Høy standard",
+                   "Good standard" = "God standard", "Average / dated" = "Eldre standard",
+                   "Renovation project" = "Oppussingsobjekt")
+  card <- function(h) {
+    pct  <- round(100 * h$vs_expected)
+    over <- h$price - HOUSE_PRICE[2]
+    cut  <- h$price_start - h$price
+    tg$a(
+      class = "home-card", href = h$url, target = "_blank", rel = "noopener",
+      tg$div(class = "home-top",
+        tg$span(class = "home-area", paste(c(h$property_type, h$neighborhood[!is.na(h$neighborhood)]),
+                                           collapse = " · ")),
+        if (!is.na(pct)) tg$span(
+          class = paste("home-deal", if (pct <= -5) "is-good" else if (pct >= 5) "is-high"),
+          if (abs(pct) < 5) "Som forventet"
+          else paste0(abs(pct), "\u00a0% ", if (pct < 0) "under" else "over", " forventet"))),
+      tg$div(class = "home-price", num(h$price / 1e6, 2), tg$small(" mill. kr")),
+      tg$div(class = "home-title", str_replace_all(str_trunc(coalesce(h$title, "Vis annonse"), 95), "/", "/\u200b")),
+      tg$div(class = "home-address", str_remove(coalesce(h$address, ""), ", Oslo$")),
+      tg$div(class = "home-facts",
+        fact(if (is.na(h$size_sqm)) NA else num(h$size_sqm), "m²"),
+        fact(as.character(h$bedrooms), "soverom"),
+        fact(as.character(h$year_built), "byggeår"),
+        # Anything bigger is the whole housing co-op's land, not a garden
+        fact(if (is.na(h$plot_sqm) || as.numeric(h$plot_sqm) > 3000) NA else num(as.numeric(h$plot_sqm)), "m² tomt")),
+      tg$div(class = "home-tags",
+        if (over > 0) tg$span(class = "is-over", paste0(num(over / 1e6, 2), " mill. over grensen")),
+        if (cut >= 1000) tg$span(class = "is-cut", paste0("Satt ned ", num(cut / 1000), " 000 kr")),
+        if (h$relisted) tg$span(class = "is-again", paste0("Lagt ut på nytt",
+                                                          if (h$restarts > 1) paste0(" ", h$restarts, " ganger, sist"),
+                                                          " ", format(h$last_live, "%d.%m.%Y"))),
+        if (!is.na(h$days)) tg$span(class = if (h$slow) "is-again", paste(num(h$days), "dager til salgs")),
+        if (!is.na(h$bought_price)) tg$span(paste0("Selger betalte ", num(h$bought_price / 1e6, 2), " mill. i ",
+                                                    substr(h$bought_on, 1, 4))),
+        if (!is.na(h$standard)) tg$span(unname(coalesce(STANDARD_NO[h$standard], h$standard))),
+        if (isTRUE(h$new_kitchen == 1)) tg$span("Nyere kjøkken"),
+        if (isTRUE(h$new_bath == 1)) tg$span("Nyere bad"),
+        if (isTRUE(h$parking == 1)) tg$span("Parkering")))
+  }
+  d <- arrange(d, vs_expected)
+  knitr::raw_html(as.character(tg$div(class = "home-grid",
+    lapply(seq_len(nrow(d)), function(i) card(d[i, ])))))
+}
+stale_n <- sum(houses$checked_date < last_scrape - 14, na.rm = TRUE)
+```
+
+**`r nrow(houses)` hus** i prisklassen: **`r nrow(houses_fav)`** i de utvalgte områdene og **`r nrow(houses_other)`** ellers i Oslo. `r if (stale_n > 0) paste0("**", stale_n, " av dem er ikke sjekket på over to uker** og kan være solgt — se «Sist sjekket».")`
+
+```{r houses-groups}
+# A drop-down whose closed line already says how many houses and at what price
+open_group <- function(name, d, note = NULL) {
+  p     <- range(d$price) / 1e6
+  mill  <- function(x) number(x, 0.1, decimal.mark = ",")
+  range <- if (nrow(d) == 0) NULL else if (mill(p[1]) == mill(p[2])) paste(mill(p[1]), "mill.")
+           else paste0(mill(p[1]), "–", mill(p[2]), " mill.")
+  raw('<details class="home-group"><summary><span class="home-group-name">', name, "</span>",
+      '<span class="home-group-info">', paste(c(if (nrow(d) > 0) paste(nrow(d), "hus") else "Ingen under grensen", range, note), collapse = " · "),
+      "</span></summary>")
+}
+
+slow_sellers <- filter(houses, struggling)
+if (nrow(slow_sellers) > 0) {
+  open_group("Mulige kupp: selgere som sliter", slow_sellers, "i alle områder")
+  cat("Hus der minst to av tre stemmer: til salgs i 90 dager eller mer, lagt ut på nytt, eller satt ned i pris.",
+      "Da kan selgeren være mer åpen for et bud under prisantydning. Finn først ut hvorfor huset ikke er solgt:",
+      "les tilstandsrapporten, og spør megleren om tidligere bud.\n\n")
+  cat(house_cards(slow_sellers))
+  close_group()
+}
+
+for (nm in names(FAVOURITES)) {
+  inside <- houses_fav  |> filter(favourite == nm)
+  near   <- houses_near |> filter(favourite == nm)
+  # Nothing to open: just say so
+  if (nrow(inside) + nrow(near) == 0) {
+    raw('<div class="home-group is-empty"><span class="home-group-name">', nm,
+        '</span><span class="home-group-info">Ingen hus akkurat nå</span></div>')
+    next
+  }
+  open_group(nm, inside, if (nrow(near) > 0) paste(nrow(near), "rett over grensen"))
+  if (nrow(inside) > 0) cat(house_cards(inside))
+  if (nrow(near) > 0) {
+    cat("\n\n**Rett over grensen.** Totalprisen er over 11 millioner, ofte bare på grunn av omkostningene.\n\n")
+    cat(house_cards(near))
+  }
+  close_group()
+}
+
+# The price comparison cannot see condition, so homes that need work are kept
+# apart. Otherwise they fill the whole list of "cheap" houses.
+other <- houses_other |>
+  mutate(work = coalesce(standard == "Renovation project", FALSE) | coalesce(needs_work == 1, FALSE))
+
+open_group("Resten av Oslo: klare til å flytte inn", filter(other, !work))
+cat("De billigste sammenlignet med lignende hus står først.\n\n")
+cat(house_cards(filter(other, !work)))
+close_group()
+
+open_group("Resten av Oslo: trenger oppussing", filter(other, work))
+cat("Billige av en grunn, så regn med oppussingen i prisen.\n\n")
+cat(house_cards(filter(other, work)))
+close_group()
+
+open_group("Alle husene i tabell", houses, "sorter og filtrer")
+```
+
+```{r houses-table}
+house_table(houses)
+```
+
+```{=html}
+</details>
+```
+
+::: {.callout-note appearance="minimal" collapse="true"}
+#### Slik leses prisene
+
+**Under/over forventet** sammenligner prisen med det et hus av samme type og størrelse vanligvis legges ut for i samme område, beregnet fra `r nrow(ref_houses)` hus. Minus betyr billigere enn forventet. Beregningen kjenner ikke tilstanden, så oppussingsobjekter ser ofte billige ut; se også **Standard**, som er AI-vurdert fra annonsen. Alle priser er prisantydning med omkostninger og fellesgjeld, ikke salgspris.
+
+**m²** er samlet bruksareal (BRA), som kan inkludere kjeller og bod. Nybyggprosjekter uten oppgitt areal står uten m² og sammenligning.
+:::
+
+---
+
+## Oslo på Kartet
+
+*Boliger som er til salgs nå. Oransje er husene i prisklassen over, blått er alt annet: jo mørkere, jo dyrere per m². Hold over en prikk for pris, klikk for detaljer, og slå lag av og på øverst til høyre.*
+
+```{r map}
+map_df <- df |>
+  filter(status == "active", !is.na(price), between(lat, 59.5, 60.2), between(lon, 10.3, 11.2))
+
+if (nrow(map_df) == 0) {
+  cat("> Kartet vises når boligene har fått koordinater.\n")
+} else {
+  esc    <- function(x) htmltools::htmlEscape(x, attribute = TRUE)
+  mill   <- function(x) paste0(number(x / 1e6, 0.01, decimal.mark = ","), " mill.")
+  # Five groups with equally many homes in each
+  BLUES  <- c("#84b9f3", "#519ced", "#2370cd", "#1757ac", "#0e3d7e")
+  breaks <- round(unname(quantile(map_df$price_sqm, 1:4 / 5, na.rm = TRUE)), -3)
+
+  map_df <- map_df |>
+    mutate(
+      layer  = case_when(finn_id %in% c(houses$finn_id, houses_near$finn_id) ~ "Hus i prisklassen",
+                         property_type %in% HOUSE_TYPES                      ~ "Andre hus",
+                         TRUE                                                ~ "Leiligheter"),
+      colour = coalesce(BLUES[findInterval(price_sqm, breaks) + 1], "#9a9a9a"),
+      facts  = paste0(mill(price), if_else(is.na(size_sqm), "", paste0(" · ", round(size_sqm), " m²"))),
+      popup  = paste0(
+        "<strong>", facts, "</strong><br>",
+        "<a href='", esc(url), "' target='_blank' rel='noopener'>", esc(str_trunc(coalesce(title, "Vis annonse"), 90)), "</a><br>",
+        esc(coalesce(address, "")),
+        if_else(is.na(price_sqm), "", paste0("<br>", number(price_sqm, 1, big.mark = " "), " kr/m²")),
+        if_else(is.na(bedrooms), "", paste0(" · ", bedrooms, " soverom")),
+        if_else(is.na(year_built), "", paste0(" · bygget ", year_built))),
+      # Homes in the same building share one address; spread them a few metres
+      n_same = ave(seq_along(lat), lat, lon, FUN = seq_along) - 1,
+      lat    = lat + 0.00009 * sqrt(n_same) * sin(n_same * 2.4),
+      lon    = lon + 0.00018 * sqrt(n_same) * cos(n_same * 2.4)
+    )
+
+  m_out <- leaflet(options = leafletOptions(preferCanvas = TRUE), height = 620) |>
+    addProviderTiles(providers$CartoDB.Positron) |>
+    setView(lng = 10.785, lat = 59.915, zoom = 11)
+  # Open on the houses in the price range, wherever in Oslo they are
+  own <- map_df[map_df$layer == "Hus i prisklassen", ]
+  if (nrow(own) > 1)
+    m_out <- fitBounds(m_out, min(own$lon), min(own$lat), max(own$lon), max(own$lat))
+  for (g in c("Leiligheter", "Andre hus", "Hus i prisklassen")) {
+    d    <- map_df[map_df$layer == g, ]
+    mine <- g == "Hus i prisklassen"
+    if (nrow(d) > 0) m_out <- m_out |>
+      addCircleMarkers(
+        data = d, lng = ~lon, lat = ~lat, group = g,
+        radius = if (mine) 8 else 4, weight = if (mine) 2 else 1,
+        color = "#ffffff", opacity = 1,
+        fillColor = if (mine) "#f47230" else ~colour, fillOpacity = if (mine) 1 else 0.85,
+        label = ~facts, popup = ~popup)
+  }
+  k <- round(breaks / 1000)
+  m_out |>
+    addLayersControl(overlayGroups = c("Hus i prisklassen", "Andre hus", "Leiligheter"),
+                     options = layersControlOptions(collapsed = FALSE)) |>
+    addLegend("bottomright", opacity = 1, title = "Tusen kr per m²",
+              colors = c("#f47230", BLUES, "#9a9a9a"),
+              labels = c("Hus i prisklassen", paste0("Under ", k[1]), paste0(k[1], "–", k[2]),
+                         paste0(k[2], "–", k[3]), paste0(k[3], "–", k[4]), paste0("Over ", k[4]), "Ukjent størrelse"))
+}
+```
+
+---
+
+## Salgstid og Salgspris for Hus
+
+*Hvor fort går husene, og hvor mye under eller over prisantydning? Nyttig når du skal legge inn bud.*
+
+```{r scope}
+SCOPE <- "hus"
+```
+
+{{< include _salg.qmd >}}
+
+
+---
+
+{{< include _bunn.qmd >}}

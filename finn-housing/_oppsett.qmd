@@ -1,0 +1,198 @@
+<!-- Data and helpers shared by the Oslo housing pages. Included, never rendered on its own. -->
+
+```{r check-data}
+#| results: asis
+# Guard chunk — must be separate from setup so read.csv is never reached when
+# the file is missing. knitr::opts_chunk$set(eval=FALSE) disables all
+# subsequent chunks reliably in Quarto (knit_exit() is not reliable here).
+CSV_PATH <- here::here("finn-housing", "data", "listings_export.csv")
+if (!file.exists(CSV_PATH)) {
+  cat("> **Ingen data ennå.** Kjør `finn-housing/scraper.R` lokalt (eller vent på den automatiske jobben) for å hente data.\n")
+  knitr::opts_chunk$set(eval = FALSE)
+}
+
+# Everything this page prints with cat() is Markdown or HTML. Without "asis" it
+# is shown as raw code — which is what happened to the "Ukens Bolig" card.
+knitr::opts_chunk$set(results = "asis")
+
+# Ensure ggplot2 figures have a solid white background so they render
+# correctly when embedded in HTML (theme_minimal uses transparent bg by default)
+ggplot2::theme_update(plot.background = ggplot2::element_rect(fill = "white", colour = NA))
+```
+
+```{r setup}
+library(dplyr)
+library(ggplot2)
+library(scales)
+library(forcats)
+library(leaflet)
+library(DT)
+library(stringr)
+
+# ── Colour palette (shared across all plots) ──────────────────────────────────
+CAT_COLORS <- c(
+  "Luxury"                        = "#8B0000",
+  "Family home"                   = "#2E86AB",
+  "Starter / budget"              = "#A8DADC",
+  "Investment"                    = "#457B9D",
+  "Student / young professional"  = "#F4A261",
+  "New development"               = "#2A9D8F",
+  "Renovation"                    = "#E9C46A",
+  "Central urban"                 = "#264653",
+  "Suburban"                      = "#6D6875",
+  "Waterfront / premium location" = "#1D3557",
+  "Unclassified"                  = "#BBBBBB"
+)
+
+# ── Load & clean data ─────────────────────────────────────────────────────────
+raw <- read.csv(CSV_PATH, stringsAsFactors = FALSE, fileEncoding = "UTF-8")
+
+raw <- raw |>
+  # Add optional columns that may be absent from older CSV exports
+  (\(d) {
+    for (col in c("broker", "standard", "standard_confidence", "standard_reasoning",
+                  "status", "area", "home_id", "published_at", "sold_at", "off_since",
+                  "periods", "history_checked_at", "bought_on")) {
+      if (!col %in% names(d)) d[[col]] <- NA_character_
+    }
+    for (col in c("floor", "has_balcony", "bedrooms", "plot_sqm", "size_internal",
+                  "price_first", "has_text", "new_bath", "new_kitchen", "full_reno", "surfaces",
+                  "needs_work", "elevator", "balcony", "fireplace", "parking",
+                  "top_floor", "view", "asking", "sold_price", "bought_price")) {
+      if (!col %in% names(d)) d[[col]] <- NA_integer_
+    }
+    d
+  })()
+
+df <- raw |>
+  # Parking spaces are not homes, and their price/m² distorts every median
+  filter(coalesce(as.character(property_type), "") != "Garasje/Parkering") |>
+  mutate(
+    # Cast all optional text columns to character — prevents logical-NA vs character
+    # type conflicts in coalesce() when columns are entirely NA in the CSV
+    across(any_of(c("title", "address", "neighborhood", "property_type", "broker",
+                    "category", "category_confidence", "category_reasoning", "classified_at",
+                    "standard", "standard_confidence", "standard_reasoning", "url",
+                    "status", "area")),
+           as.character),
+    # finn.no's breadcrumb area is known for nearly all newer listings; the old
+    # neighborhood field is almost always empty
+    neighborhood = coalesce(na_if(area, ""), na_if(neighborhood, "")),
+    scraped_date = as.Date(substr(scraped_at, 1, 10)),
+    checked_date = as.Date(substr(status_checked_at, 1, 10)),
+    price_m      = price / 1e6,
+    price_sqm    = ifelse(!is.na(price) & !is.na(size_sqm) & size_sqm > 0,
+                          price / size_sqm, NA_real_),
+    category     = ifelse(is.na(category) | category == "", "Unclassified", category),
+    lat          = suppressWarnings(as.numeric(lat)),
+    lon          = suppressWarnings(as.numeric(lon))
+  )
+
+classified <- df |> filter(category != "Unclassified")
+
+# ── One row per home and attempt to sell it, across all its ads ───────────────
+# Dates come from the ad's own log on finn.no (see ad_history.R). "restarts" is
+# how many times it was put up again after at least a week off the market.
+homes <- df |>
+  filter(!is.na(published_at), published_at != "") |>
+  mutate(across(c(published_at, sold_at, off_since, history_checked_at),
+                ~ as.Date(substr(na_if(as.character(.x), ""), 1, 10))),
+         spells = lengths(regmatches(periods, gregexpr("[[][^][]+[]]", periods)))) |>
+  arrange(home_id, published_at, finn_id) |>
+  group_by(home_id) |>
+  summarise(
+    finn_id     = last(finn_id), ads = n(), restarts = sum(spells) - 1L,
+    # Start of the latest spell on the market
+    last_live   = as.Date(str_match(last(periods), '.*\\["(\\d{4}-\\d\\d-\\d\\d)"')[, 2]),
+    first_seen  = min(scraped_date), first_live = min(published_at), checked = max(history_checked_at),
+    sold_on     = last(sold_at), withdrawn = is.na(last(sold_at)) & !is.na(last(off_since)),
+    price_start = first(coalesce(as.numeric(price_first), as.numeric(price))),
+    price_now   = last(as.numeric(price)),
+    new_broker  = n_distinct(broker, na.rm = TRUE) > 1,
+    property_type = last(property_type), size_sqm = last(size_sqm), address = last(address),
+    url = last(url), asking = last(as.numeric(asking)), sold_price = last(as.numeric(sold_price)),
+    .groups = "drop") |>
+  mutate(days = as.numeric(coalesce(sold_on, checked) - first_live),
+         change = price_now / price_start - 1,
+         vs_asking = sold_price / asking - 1)
+
+# ── Value-for-money score (vektet: nabolag + standard + kategori) ─────────────
+# ref_psqm = (neighbourhood_median + standard_median + category_median) / 3
+# score = ref_psqm / listing_price_sqm
+# score > 1  →  cheaper than the weighted reference  →  good value
+# score < 1  →  more expensive than the weighted reference  →  premium pricing
+#
+# City-wide median is used as fallback for any component where data is thin.
+
+city_med_psqm <- median(
+  classified$price_sqm[classified$price_sqm > 10000 & classified$price_sqm < 250000],
+  na.rm = TRUE
+)
+
+hood_med_lookup <- classified |>
+  filter(!is.na(neighborhood), neighborhood != "",
+         !is.na(price_sqm), price_sqm > 10000, price_sqm < 250000) |>
+  group_by(neighborhood) |>
+  summarise(hood_med_psqm = median(price_sqm, na.rm = TRUE),
+            n_hood = n(), .groups = "drop") |>
+  filter(n_hood >= 3)
+
+cat_med_lookup <- classified |>
+  filter(!is.na(price_sqm), price_sqm > 10000, price_sqm < 250000) |>
+  group_by(category) |>
+  summarise(cat_med_psqm = median(price_sqm, na.rm = TRUE), .groups = "drop")
+
+std_med_lookup <- classified |>
+  filter(!is.na(standard), standard != "",
+         !is.na(price_sqm), price_sqm > 10000, price_sqm < 250000) |>
+  group_by(standard) |>
+  summarise(std_med_psqm = median(price_sqm, na.rm = TRUE), .groups = "drop")
+
+classified <- classified |>
+  left_join(hood_med_lookup, by = "neighborhood") |>
+  left_join(cat_med_lookup,  by = "category") |>
+  left_join(std_med_lookup,  by = "standard") |>
+  mutate(
+    hood_ref    = if_else(!is.na(hood_med_psqm), hood_med_psqm, city_med_psqm),
+    cat_ref     = if_else(!is.na(cat_med_psqm),  cat_med_psqm,  city_med_psqm),
+    std_ref     = if_else(!is.na(std_med_psqm),  std_med_psqm,  city_med_psqm),
+    ref_psqm    = (hood_ref + cat_ref + std_ref) / 3,
+    value_score = if_else(!is.na(price_sqm) & price_sqm > 0,
+                          ref_psqm / price_sqm, NA_real_),
+    value_pct   = round((value_score - 1) * 100, 1)
+  )
+
+last_scrape  <- max(df$scraped_date, na.rm = TRUE)
+total_n      <- nrow(df)
+classified_n <- nrow(classified)
+med_price    <- median(classified$price, na.rm = TRUE)
+med_size     <- median(classified$size_sqm, na.rm = TRUE)
+med_psqm     <- median(classified$price_sqm, na.rm = TRUE)
+```
+
+```{r shared}
+HOUSE_TYPES <- c("Enebolig", "Rekkehus", "Tomannsbolig")
+
+# HTML printed from a chunk
+raw <- function(...) cat("\n\n```{=html}\n", ..., "\n```\n\n", sep = "")
+close_group <- function() raw("</details>")
+
+# "En typisk leilighet": median price per m², price and size
+typical <- function(types) {
+  d <- df |> filter(property_type %in% types, !is.na(price_sqm), between(price_sqm, 10000, 250000))
+  paste0("**", round(median(d$price_sqm) / 1000), " 000 kr per m²** (", number(median(d$price) / 1e6, 0.1, decimal.mark = ","),
+         " millioner for ", round(median(d$size_sqm)), " m²)")
+}
+```
+
+```{=html}
+<script>
+// A table drawn while hidden has no width; measure it again when it is shown
+document.querySelectorAll("details.home-group").forEach(d => d.addEventListener("toggle", () => {
+  if (d.open && window.jQuery && jQuery.fn.dataTable)
+    jQuery(d).find("table.dataTable").each(function () {
+      if (jQuery.fn.dataTable.isDataTable(this)) jQuery(this).DataTable().columns.adjust();
+    });
+}));
+</script>
+```

@@ -11,7 +11,7 @@ DB_PATH  <- file.path(HOUSING_DIR, "data", "finn_housing.db")
 CSV_PATH <- file.path(HOUSING_DIR, "data", "listings_export.csv")
 
 # ── The house search: rekkehus / enebolig / tomannsbolig, 7.5–11 M NOK ────────
-# index.qmd has the same limits for its house section; change both together.
+# kjope-hus.qmd has the same limits; change both together.
 HOUSE_TYPES     <- c("Enebolig", "Rekkehus", "Tomannsbolig")
 HOUSE_PRICE_MIN <- 7500000L
 HOUSE_PRICE_MAX <- 11000000L

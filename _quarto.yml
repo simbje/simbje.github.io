@@ -37,10 +37,18 @@ website:
             text: Signal Combination
           - text: "---"
           - text: "Ad Hoc"
-          - href: finn-housing/index.qmd
-            text: Oslo Housing
           - href: ssrn-research/index.qmd
             text: Research Trends
+      - text: "Oslo Housing"
+        menu:
+          - href: finn-housing/index.qmd
+            text: Overview
+          - href: finn-housing/kjope-hus.qmd
+            text: Buying a House
+          - href: finn-housing/selge-leilighet.qmd
+            text: Selling My Apartment
+          - href: finn-housing/boligpriser.qmd
+            text: Housing Prices
       - text: "SSB Analysis"
         href: ssb-daily/index.qmd
       - text: "Trading Analysis and Machine Learning"

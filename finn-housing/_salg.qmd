@@ -1,0 +1,189 @@
+<!-- Time to sell, price cuts and sale prices. Set SCOPE before including. -->
+
+```{r sale-time}
+# How long until a home is sold? Two things would distort a plain average of
+# sold homes: those still unsold are left out, and slow ones are more likely to
+# be online on the days we look. A survival curve handles both: a home counts
+# from the day we first saw it, and the unsold ones count for as long as we know.
+# Homes taken off the market count as not sold.
+# Dates are read bit by bit, so each home is weighted by how many ads of the
+# same collection day, status and type it stands for. Days where some ads that
+# seem to be for sale are still unread are left out: part of those are sold by now.
+sale_base <- df |>
+  filter(status %in% c("active", "sold", "inactive"), !str_detect(url, "/project")) |>
+  mutate(is_house = property_type %in% HOUSE_TYPES,
+         known = !is.na(published_at) & published_at != "") |>
+  group_by(scraped_date, is_house) |>
+  mutate(enough = mean(known[status == "active"]) > 0.95 | !any(status == "active")) |>
+  group_by(scraped_date, status, is_house) |>
+  mutate(weight = n() / sum(known)) |>
+  ungroup() |>
+  select(finn_id, weight, enough)
+
+sale <- homes |>
+  inner_join(filter(sale_base, enough), by = "finn_id") |>
+  mutate(from = pmax(0, as.numeric(first_seen - first_live)), to = days + 0.5, sold = !is.na(sold_on)) |>
+  filter(to > from)
+
+SALE_GROUPS <- list(
+  "Leilighet 40–70 m² (som din)" = filter(sale, property_type == "Leilighet", between(size_sqm, 40, 70)),
+  "Annen leilighet" = filter(sale, property_type == "Leilighet", !between(size_sqm, 40, 70)),
+  "Hus, alle priser" = filter(sale, property_type %in% HOUSE_TYPES)
+)
+SALE_DAYS <- c(30, 90, 180)
+# The page that includes this sets SCOPE: "hus", "leilighet" or "alle"
+in_scope <- function(d) switch(SCOPE,
+  hus       = filter(d, property_type %in% HOUSE_TYPES),
+  leilighet = filter(d, property_type == "Leilighet", between(size_sqm, 40, 70)),
+  d)
+SALE_GROUPS <- SALE_GROUPS[switch(SCOPE, hus = 3, leilighet = 1, 1:3)]
+
+sale_time <- lapply(SALE_GROUPS, function(d) {
+  if (sum(d$sold) < 20) return(NULL)
+  f <- survival::survfit(survival::Surv(from, to, sold) ~ 1, data = d, weights = weight)
+  list(n = nrow(d), median = unname(quantile(f, 0.5)$quantile),
+       share = 1 - summary(f, times = SALE_DAYS, extend = TRUE)$surv)
+})
+sale_time <- Filter(Negate(is.null), sale_time)
+
+sale      <- in_scope(sale)
+homes_in  <- in_scope(homes)
+again     <- homes_in |> filter(restarts > 0)
+pct_no    <- function(x, d = 0) paste0(number(100 * x, 10^-d, decimal.mark = ","), " %")
+HAVE_SALE <- length(sale_time) > 0
+```
+
+### Hvor lang tid tar det å selge?
+
+Tiden det tok før halvparten var solgt, og andelen som var solgt etter 30, 90 og 180 dager:
+
+```{r sale-time-table}
+#| eval: !expr HAVE_SALE
+tab <- bind_rows(lapply(names(sale_time), function(nm) {
+  x <- sale_time[[nm]]
+  row <- c(nm, if (is.na(x$median)) "–" else paste(round(x$median), "dager"), pct_no(x$share))
+  setNames(as.data.frame(t(row)), c("Bolig", "Halv­parten solgt", paste(SALE_DAYS, "dager")))
+}))
+knitr::kable(tab, align = c("l", rep("r", ncol(tab) - 1)))
+```
+
+```{r sale-text}
+#| eval: !expr HAVE_SALE
+sold_again <- filter(sale, sold)
+share_again <- weighted.mean(sold_again$restarts > 0, sold_again$weight)
+cat("Tallene følger boligen fra første annonse, også når den er tatt ned og lagt ut igjen.",
+    paste0("**", pct_no(share_again), " av de solgte boligene** var tatt av markedet i minst en uke underveis og måtte legges ut på nytt.\n\n"))
+```
+
+### Hva skjer med prisen?
+
+```{r price-text}
+moved <- homes_in |> filter(abs(change) > 0.005, price_start > 1e6)
+down  <- filter(moved, change < 0)
+if (nrow(down) >= 5) {
+  cat(paste0("Vi har sett **", nrow(moved), " boliger endre pris** mens de var til salgs. **", nrow(down),
+             " av dem ble satt ned**, vanligvis med ", pct_no(-median(down$change), 1),
+             ". ", if (nrow(down) >= 20) paste0("Hver fjerde ble satt ned med ", pct_no(-quantile(down$change, 0.25), 1), " eller mer. ")))
+  a <- filter(down, restarts > 0); b <- filter(down, restarts == 0)
+  if (nrow(a) >= 10 && nrow(b) >= 10)
+    cat(paste0("Kuttet var ", pct_no(-median(a$change), 1), " for dem som var lagt ut på nytt og ",
+               pct_no(-median(b$change), 1), " for de andre."))
+  cat("\n\n")
+}
+again_now <- again |> filter(is.na(sold_on), !withdrawn)
+raw('<details class="home-group"><summary><span class="home-group-name">Boliger som er lagt ut på nytt</span>',
+    '<span class="home-group-info">', nrow(again_now), " til salgs nå</span></summary>")
+```
+
+Priser i millioner. **Dager** er regnet fra første gang boligen ble lagt ut, og **På nytt** er hvor mange ganger den har kommet tilbake. **Sist lagt ut** er siste gang den kom tilbake.
+
+```{r again-table}
+again_now |>
+  arrange(change, desc(days)) |>
+  transmute(
+    Bolig = paste0('<a href="', url, '" target="_blank" rel="noopener">',
+                   htmltools::htmlEscape(str_remove(coalesce(address, "Vis annonse"), ", Oslo$")), "</a>"),
+    Type = factor(property_type), `m²` = size_sqm,
+    `Første pris` = if_else(abs(change) > 0.005, round(price_start / 1e6, 2), NA_real_),
+    `Pris nå` = round(price_now / 1e6, 2),
+    Endring = if_else(abs(change) > 0.005, change, NA_real_),
+    `Dager` = days, `På nytt` = restarts, `Sist lagt ut` = last_live,
+    `Ny megler` = if_else(new_broker, "Ja", "")
+  ) |>
+  datatable(escape = FALSE, rownames = FALSE, class = "compact stripe hover",
+            options = list(dom = "ftip", pageLength = 10, scrollX = TRUE, order = list(),
+                           language = list(search = "Søk", info = "Viser _START_–_END_ av _TOTAL_",
+                                           infoFiltered = " (filtrert fra _MAX_)", infoEmpty = "Ingen boliger",
+                                           zeroRecords = "Ingen treff",
+                                           paginate = list(previous = "Forrige", `next` = "Neste")))) |>
+  formatCurrency(c("Første pris", "Pris nå"), currency = "", mark = " ", dec.mark = ",", digits = 2) |>
+  formatPercentage("Endring", 1, dec.mark = ",")
+```
+
+```{r again-close}
+close_group()
+```
+
+### Hva blir de solgt for?
+
+```{r sold-price}
+sold_known <- homes_in |>
+  filter(!is.na(vs_asking)) |>
+  mutate(kind  = if_else(property_type %in% HOUSE_TYPES, "Hus", "Leilighet 40–70 m²"),
+         speed = if_else(days <= 30, "solgt innen 30 dager", "brukte lenger tid"))
+HAVE_SOLD <- nrow(sold_known) >= 10
+signed <- function(x) paste0(if_else(x > 0, "+", ""), number(100 * x, 0.1, decimal.mark = ",", style_negative = "minus"), " %")
+if (HAVE_SOLD) {
+  cat("Tinglyst salgspris sammenlignet med siste prisantydning, uten omkostninger og fellesgjeld:\n\n")
+  sold_known |>
+    group_by(kind, speed) |>
+    summarise(n = n(), mid = median(vs_asking), below = mean(vs_asking < 0), .groups = "drop") |>
+    filter(n >= 5) |>
+    arrange(kind, desc(speed)) |>
+    transmute(Bolig = paste0(kind, ", ", speed), Antall = n, `Mot pris­antydning` = signed(mid),
+              `Solgt under` = pct_no(below)) |>
+    knitr::kable(align = "lrrr") |> print()
+  cat("\n\nGrupper med få boliger gir bare en pekepinn.\n\n")
+  raw('<details class="home-group"><summary><span class="home-group-name">Boliger med kjent salgspris</span>',
+      '<span class="home-group-info">', nrow(sold_known), " solgt</span></summary>")
+} else {
+  cat("Vises når nok salg er tinglyst.\n")
+}
+```
+
+```{r sold-table}
+#| eval: !expr HAVE_SOLD
+sold_known |>
+  arrange(desc(sold_on)) |>
+  transmute(
+    Bolig = paste0('<a href="', url, '" target="_blank" rel="noopener">',
+                   htmltools::htmlEscape(str_remove(coalesce(address, "Vis annonse"), ", Oslo$")), "</a>"),
+    Type = factor(property_type), `m²` = size_sqm,
+    `Pris­antydning` = asking / 1e6, `Solgt for` = sold_price / 1e6, Forskjell = vs_asking,
+    Dager = days, `På nytt` = restarts, `Solgt` = sold_on) |>
+  datatable(escape = FALSE, rownames = FALSE, class = "compact stripe hover",
+            options = list(dom = "ftip", pageLength = 10, scrollX = TRUE, order = list(),
+                           language = list(search = "Søk", info = "Viser _START_–_END_ av _TOTAL_",
+                                           infoFiltered = " (filtrert fra _MAX_)", infoEmpty = "Ingen boliger",
+                                           zeroRecords = "Ingen treff",
+                                           paginate = list(previous = "Forrige", `next` = "Neste")))) |>
+  formatCurrency(4:5, currency = "", mark = " ", dec.mark = ",", digits = 2) |>
+  formatPercentage("Forskjell", 1, dec.mark = ",")
+```
+
+```{r sold-close}
+#| eval: !expr HAVE_SOLD
+close_group()
+```
+
+::: {.callout-note appearance="minimal" collapse="true"}
+#### Slik er dette beregnet
+
+**Lagt ut på nytt** betyr at boligen var borte fra Finn.no i minst en uke og kom tilbake, i samme annonse eller i en ny. En ny annonse kobles til den gamle med matrikkelnummer og seksjons- eller andelsnummer, ikke bare adresse, siden like leiligheter i samme blokk ellers ville blitt blandet sammen. Mangler annonsen nummeret, regnes den som en egen bolig, så noen omlegginger blir ikke fanget opp. En bolig som selges og legges ut igjen senere, regnes som et nytt salg.
+
+**Salgstiden** går fra første publisering til annonsen ble merket solgt. Usolgte og trukne boliger er med som ikke solgt. Tabellen bygger på `r if (HAVE_SALE) sum(sapply(sale_time, function(x) x$n)) else 0` boliger. Datoene er foreløpig lest for `r format(sum(!is.na(df$published_at) & df$published_at != ""), big.mark = " ")` av `r format(nrow(df), big.mark = " ")` annonser, og resten kommer etter hvert. Alle hus utenom nybygg er med.
+
+**Prisene** ser vi bare når vi henter annonsene, annenhver uke. Første pris er den første vi så, så tidligere kutt kan mangle. 
+
+**Salgsprisene** er tinglyste salg, som kommer noen uker til noen måneder etter at boligen ble solgt. De hentes for hus til 7,5–11 millioner og leiligheter på 40–70 m², litt for hver gang. Salg som ikke sikkert gjelder boligen, eller som avviker svært mye fra prisantydningen, er utelatt.
+:::

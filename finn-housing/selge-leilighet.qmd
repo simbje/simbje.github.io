@@ -1,0 +1,275 @@
+---
+title: "Selge Leilighet i Oslo"
+description: "Hva som er verdt å pusse opp før salg av en leilighet på 53 m², hva etasjen betyr, og hvor lang tid salget tar."
+date: today
+---
+
+{{< include _oppsett.qmd >}}
+
+Sist oppdatert **`r format(last_scrape, "%d.%m.%Y")`**.
+
+## Hva Er Verdt å Pusse Opp?
+
+```{r reno-model}
+# What renovation, floor and other features are worth, from asking prices of
+# Oslo flats of a similar size to the one being sold.
+MY_SIZE  <- 53
+SIZE_MIN <- 30
+SIZE_MAX <- 90
+
+flats <- df |>
+  filter(property_type == "Leilighet", !str_detect(url, "/realestate/project"),
+         between(size_sqm, SIZE_MIN, SIZE_MAX), price > 1e6,
+         price_sqm > 30000, price_sqm < 250000,
+         !is.na(year_built), !is.na(neighborhood)) |>
+  mutate(
+    hood    = fct_lump_min(neighborhood, 8, other_level = "Andre"),
+    era     = cut(year_built, c(0, 1900, 1920, 1940, 1955, 1970, 1985, 2000, 2010, 2018, 2100)),
+    month   = format(scraped_date, "%Y-%m"),
+    log_sqm = log(size_sqm)
+  )
+
+# Coefficients as percent, with a 95 % interval that tolerates uneven spread (HC3)
+pct_effects <- function(fit) {
+  X  <- model.matrix(fit)
+  XX <- chol2inv(qr(fit)$qr[, seq_len(ncol(X)), drop = FALSE])
+  se <- sqrt(diag(XX %*% crossprod(X * (resid(fit) / (1 - hatvalues(fit)))) %*% XX))
+  b  <- coef(fit)
+  tibble(term = names(b), pct = 100 * (exp(b) - 1),
+         lo = 100 * (exp(b - 1.96 * se) - 1), hi = 100 * (exp(b + 1.96 * se) - 1))
+}
+
+# Floor: known for most flats, so this uses all of them
+floor_data <- flats |>
+  filter(!is.na(floor), floor >= 1) |>
+  mutate(floor_grp = fct_relevel(factor(if_else(floor >= 7, "7+", as.character(floor))), "2"))
+floor_eff <- lm(log(price) ~ log_sqm + I(log_sqm^2) + hood + era + month + floor_grp, floor_data) |>
+  pct_effects() |>
+  filter(str_starts(term, "floor_grp")) |>
+  mutate(floor = str_remove(term, "floor_grp"))
+
+# Renovation and features: only flats whose full ad text we have read, and only
+# older buildings. In a newer one the kitchen is "new" without any renovation.
+text_data <- flats |>
+  filter(has_text == 1, year_built < 2010) |>
+  mutate(
+    reno = case_when(
+      needs_work == 1                                       ~ "needs_work",
+      full_reno == 1 | (new_bath == 1 & new_kitchen == 1)   ~ "full",
+      new_bath == 1                                         ~ "bath",
+      new_kitchen == 1                                      ~ "kitchen",
+      TRUE                                                  ~ "none"),
+    reno      = fct_relevel(factor(reno), "none"),
+    floor_grp = case_when(is.na(floor) ~ "ukjent", floor <= 1 ~ "1", floor <= 4 ~ "2-4", TRUE ~ "5+"),
+    floor_grp = fct_relevel(factor(floor_grp), "2-4"),
+    stairs    = as.integer(coalesce(floor, 0L) >= 4 & elevator == 0)
+  )
+HAVE_RENO <- nrow(text_data) >= 300 && all(table(text_data$reno) >= 15) && nlevels(text_data$reno) == 5
+
+if (HAVE_RENO) {
+  reno_model <- function(d) lm(log(price) ~ log_sqm + I(log_sqm^2) + fct_lump_min(neighborhood, 8) +
+                                 era + reno + floor_grp + stairs + elevator + balcony + fireplace +
+                                 parking + top_floor + view, droplevels(d)) |>
+    pct_effects()
+  reno_eff <- reno_model(text_data)
+  # The same model measured from a flat that needs work. Scaled so that it, like
+  # the others, is in percent of the value in ordinary condition.
+  discount  <- 1 + reno_eff$pct[reno_eff$term == "renoneeds_work"] / 100
+  from_poor <- reno_model(mutate(text_data, reno = fct_relevel(reno, "needs_work"))) |>
+    filter(term == "renofull") |>
+    mutate(term = "poor_to_full", across(c(pct, lo, hi), \(x) x * discount))
+  reno_eff <- bind_rows(reno_eff, from_poor)
+} else {
+  cat("> Det er lest for få annonsetekster til å beregne dette ennå.\n")
+}
+
+similar_psqm  <- median(flats$price_sqm[abs(flats$size_sqm - MY_SIZE) <= 8])
+default_value <- round(similar_psqm * MY_SIZE, -5)
+kr <- function(x) format(round(x, -4), big.mark = "\u00a0", scientific = FALSE, trim = TRUE)
+```
+
+```{r reno-measures}
+#| eval: !expr HAVE_RENO
+# Typical prices in 2026 incl. VAT, from Norwegian price guides (sources below).
+# fixed = whatever the flat's size, per_sqm = per m² of floor.
+measures <- tribble(
+  ~id,       ~label,                                   ~term,         ~lo_fixed, ~hi_fixed, ~lo_sqm, ~hi_sqm,
+  "bath",    "Nytt bad",                               "renobath",       250000,    400000,       0,       0,
+  "kitchen", "Nytt kjøkken",                           "renokitchen",     90000,    280000,       0,       0,
+  "full",    "Bad, kjøkken, maling og gulv samlet",    "renofull",       340000,    680000,     850,    2200,
+  "poor",    "Det samme, hvis den trenger oppussing i dag", "poor_to_full", 340000, 680000,     850,    2200
+) |>
+  left_join(reno_eff, by = "term")
+
+# Pays off: "yes" when the gain beats a middling cost and even its low end beats
+# a cheap job, "maybe" when only the gain itself beats a cheap job. The calculator below uses the same rule.
+measures <- measures |>
+  mutate(cost_lo = lo_fixed + lo_sqm * MY_SIZE, cost_hi = hi_fixed + hi_sqm * MY_SIZE,
+         gain = default_value * pct / 100,
+         pays = case_when(gain > (cost_lo + cost_hi) / 2 & default_value * lo / 100 > cost_lo ~ "yes", gain > cost_lo ~ "maybe", TRUE ~ "no"))
+m <- function(which) measures[measures$id == which, ]
+```
+
+*Beregnet fra leiligheter i Oslo på `r SIZE_MIN`–`r SIZE_MAX` m². Tallene er tilpasset en leilighet på `r MY_SIZE` m².*
+
+### Lønner det seg?
+
+```{r reno-answer}
+#| eval: !expr HAVE_RENO
+say <- function(which, yes, maybe, no) switch(m(which)$pays, yes = yes, maybe = maybe, no = no)
+money <- function(which) paste0("ca. ", kr(m(which)$gain), " kr i høyere pris, mot ", kr(m(which)$cost_lo), "–",
+                                kr(m(which)$cost_hi), " kr i kostnad")
+unsure <- function(which) if (m(which)$lo < 0) " Anslaget er usikkert og kan være null." else ""
+first  <- floor_eff[floor_eff$floor == "1", ]
+top    <- floor_eff[floor_eff$floor == "5", ]
+cat(
+  "**Kort svar for en leilighet på ", MY_SIZE, " m² verdt rundt ", number(default_value / 1e6, 0.1, decimal.mark = ","), " millioner:**\n\n",
+  "- **Kjøkken:** ", say("kitchen", "Lønner seg trolig hvis det gamle er slitt", "Bare hvis det gamle er slitt og du får et nytt rimelig",
+                       "Ikke pusse opp for salgets skyld"), ". Det gir ", money("kitchen"), ".", unsure("kitchen"), "\n",
+  "- **Bad:** ", say("bath", "Lønner seg trolig hvis det gamle er slitt", "Bare hvis du får det rimelig", "Ikke pusse opp for salgets skyld"),
+  ". Det gir ", money("bath"), ".", unsure("bath"), "\n",
+  "- **Alt samtidig:** ", say("full", "Lønner seg trolig", "Går omtrent i null, og bare hvis du holder kostnadene nede", "Lønner seg neppe"),
+  ". Det gir ", money("full"), ".", unsure("full"), "\n",
+  "- **Hvis leiligheten er et oppussingsobjekt i dag:** ", say("poor", "Da lønner det seg trolig å ta alt", "Da er det usikkert om det lønner seg", "Selg den som den er"),
+  ". Det gir ", money("poor"), ".\n",
+  "- **Maling og gulv:** Rimelig, rundt ", kr(850 * MY_SIZE), "–", kr(2200 * MY_SIZE),
+  " kr. Dataene viser ingen målbar effekt av det alene, men det gir bedre bilder og visning.\n",
+  "- **Etasjen:** 1. etasje ligger ", number(abs(first$pct), 1), " % ", if (first$pct < 0) "under" else "over",
+  " 2. etasje, eller ca. ", kr(abs(first$pct) / 100 * default_value), " kr. 5. etasje ligger ", number(abs(top$pct), 1), " % ",
+  if (top$pct > 0) "over" else "under", ". Dette kan du ikke endre, men det bør styre prisen du forventer.\n\n",
+  "Rådene fra [DNB](https://www.dnb.no/dnbnyheter/no/bolig/tid-for-hjem-ekspertens-beste-tips-nar-du-skal-selge-bolig) og ",
+  "[FINN](https://www.finn.no/realestate/artikler/selge-bolig/4-enkle-og-effektive-grep-du-bor-ta-for-visning) peker samme vei: ",
+  "store bad- og kjøkkenprosjekter rett før salg lønner seg sjelden. Mal, reparer småfeil og rydd heller.\n\n", sep = "")
+```
+
+**Prøv med dine egne tall:**
+
+```{r reno-calculator}
+#| eval: !expr HAVE_RENO
+tg <- htmltools::tags
+js <- jsonlite::toJSON(select(measures, id, label, pct, lo, hi, lo_fixed, hi_fixed, lo_sqm, hi_sqm), digits = 4)
+knitr::raw_html(paste0(
+  as.character(tg$div(
+    class = "reno-calc",
+    tg$div(class = "reno-inputs",
+      tg$label("Verdi i vanlig stand (kr)", tg$input(id = "reno-value", type = "text", inputmode = "numeric",
+               value = format(default_value, big.mark = " ", scientific = FALSE))),
+      tg$label("Størrelse (m²)", tg$input(id = "reno-size", type = "number", min = 20, max = 150, value = MY_SIZE))),
+    tg$div(id = "reno-out", class = "reno-rows", `aria-live` = "polite"))),
+  '<script>
+(function () {
+  const M = ', js, ';
+  const v = document.getElementById("reno-value"), s = document.getElementById("reno-size"),
+        out = document.getElementById("reno-out");
+  const kr = n => { const a = Math.round(Math.abs(n) / 1e4) * 10;
+                    return (n < 0 && a ? "−" : "") + a.toLocaleString("nb-NO") + "\u00a0000"; };
+  const krr = n => Math.abs(n) < 5000 ? "0" : kr(n);
+  function draw() {
+    const value = +v.value.replace(/\\D/g, ""), size = +s.value;
+    if (!value || !size) { out.textContent = "Fyll inn verdi og størrelse."; return; }
+    out.innerHTML = M.map(m => {
+      const g = value * m.pct / 100, gl = value * m.lo / 100, gh = value * m.hi / 100,
+            cl = m.lo_fixed + m.lo_sqm * size, ch = m.hi_fixed + m.hi_sqm * size, mid = (cl + ch) / 2;
+      const [txt, cls] = g > mid && gl > cl ? ["Lønner seg trolig", "yes"]
+                       : g > cl ? ["Usikkert", "maybe"] : ["Lønner seg neppe", "no"];
+      return `<div class="reno-row"><div class="reno-name">${m.label}<span class="reno-verdict ${cls}">${txt}</span></div>
+        <div><span>Verdiøkning</span><strong>${krr(g)}</strong><small>${krr(gl)} til ${krr(gh)}</small></div>
+        <div><span>Kostnad</span><strong>${krr(mid)}</strong><small>${krr(cl)} til ${krr(ch)}</small></div>
+        <div><span>Igjen</span><strong>${krr(g - mid)}</strong><small>med middels kostnad</small></div></div>`;
+    }).join("");
+  }
+  v.addEventListener("input", draw); s.addEventListener("input", draw);
+  v.addEventListener("blur", () => { const n = +v.value.replace(/\\D/g, ""); if (n) v.value = n.toLocaleString("nb-NO"); });
+  draw();
+})();
+</script>'))
+```
+
+### Hva etasjen betyr
+
+```{r floor-plot}
+#| fig-width: 7.5
+#| fig-height: 3.4
+#| fig-alt: "Prisforskjell per etasje sammenlignet med 2. etasje, for leiligheter i Oslo"
+floor_plot <- floor_eff |>
+  add_row(floor = "2", pct = 0, lo = 0, hi = 0) |>
+  mutate(kr_txt = if_else(floor == "2", "utgangspunkt",
+                          paste0(if_else(pct > 0, "+", "−"), number(abs(pct), 0.1, decimal.mark = ","), " %")),
+         clear = floor != "2" & (lo > 0 | hi < 0))
+ggplot(floor_plot, aes(floor, pct)) +
+  geom_hline(yintercept = 0, colour = "#b5b5b5", linewidth = 0.4) +
+  geom_linerange(aes(ymin = lo, ymax = hi, colour = clear), linewidth = 1) +
+  geom_point(aes(colour = clear), size = 3.4) +
+  geom_text(aes(y = hi, label = kr_txt), vjust = -0.9, size = 3.5, colour = "#333333") +
+  scale_colour_manual(values = c("TRUE" = "#257de0", "FALSE" = "#8a8a8a"), guide = "none") +
+  scale_y_continuous(labels = label_number(suffix = " %", style_negative = "minus"),
+                     expand = expansion(mult = c(0.06, 0.16))) +
+  labs(x = "Etasje", y = NULL, title = "Pris sammenlignet med samme leilighet i 2. etasje",
+       caption = paste0(format(nrow(floor_data), big.mark = " "),
+                        " leiligheter. Strekene er 95 % usikkerhet. Grått: ingen sikker forskjell.")) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank(),
+        plot.background = element_rect(fill = "white", colour = NA),
+        plot.title = element_text(face = "bold", size = 12), plot.caption = element_text(colour = "#666666"))
+```
+
+### Andre ting som påvirker prisen
+
+```{r feature-plot}
+#| eval: !expr HAVE_RENO
+#| fig-width: 7.5
+#| fig-height: 4.2
+#| fig-alt: "Hva ulike egenskaper betyr for prisen på leiligheter i Oslo"
+FEATURES <- c(renoneeds_work = "Trenger oppussing", renofull = "Helt oppusset", renobath = "Bare nytt bad",
+              renokitchen = "Bare nytt kjøkken", balcony = "Balkong eller terrasse", elevator = "Heis",
+              stairs = "4. etasje eller høyere uten heis", fireplace = "Peis", parking = "Garasje eller egen p-plass",
+              view = "Utsikt nevnt i annonsen", top_floor = "Toppleilighet")
+reno_eff |>
+  filter(term %in% names(FEATURES)) |>
+  mutate(name = fct_reorder(FEATURES[term], pct), clear = lo > 0 | hi < 0) |>
+  ggplot(aes(pct, name)) +
+  geom_vline(xintercept = 0, colour = "#b5b5b5", linewidth = 0.4) +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = clear), linewidth = 1) +
+  geom_point(aes(colour = clear), size = 3.2) +
+  geom_text(aes(x = hi, label = paste0(if_else(pct > 0, "+", "−"), number(abs(pct), 0.1, decimal.mark = ","), " %")),
+            hjust = -0.25, size = 3.4, colour = "#333333") +
+  scale_colour_manual(values = c("TRUE" = "#257de0", "FALSE" = "#8a8a8a"), guide = "none") +
+  scale_x_continuous(labels = label_number(suffix = " %", style_negative = "minus"),
+                     expand = expansion(mult = c(0.05, 0.16))) +
+  labs(x = NULL, y = NULL, title = "Prisforskjell når alt annet er likt",
+       caption = paste0(format(nrow(text_data), big.mark = " "),
+                        " leiligheter fra før 2010 med full annonsetekst. Strekene er 95 % usikkerhet. Grått: ingen sikker forskjell.")) +
+  theme_minimal(base_size = 12) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title.position = "plot", plot.caption.position = "plot",
+        plot.background = element_rect(fill = "white", colour = NA),
+        plot.title = element_text(face = "bold", size = 12), plot.caption = element_text(colour = "#666666"))
+```
+
+::: {.callout-note appearance="minimal" collapse="true"}
+#### Slik er dette beregnet, og hva du bør være obs på
+
+Modellen sammenligner leiligheter med samme størrelse, område og byggeperiode. Oppussing er målt i bygg fra før 2010, siden nyere bygg har nytt kjøkken uten å være pusset opp. Det som skiller dem ellers, som etasje eller nytt bad, får hver sin prisforskjell. Nytt betyr pusset opp de siste seks årene, lest fra annonseteksten.
+
+- **Prisene er prisantydning med omkostninger og fellesgjeld, ikke salgspris.** Budrunden kan slå annerledes ut for oppussede boliger.
+- **Annonser nevner ikke alt.** Noen leiligheter uten omtale av badet har likevel et nytt bad. Det trekker anslaget for bad og kjøkken noe ned.
+- **Utsikt, peis og toppleilighet** henger sammen med ting modellen ikke ser. Les dem som kjennetegn ved dyrere leiligheter, ikke som ren verdi.
+- **Kostnadene er grove 2026-priser** fra prisguider for [bad](https://www.oppussingsguiden.no/pris/bad/hva-koster-nytt-bad/), [kjøkken](https://www.byggstart.no/pris/pusse-opp-kjokken), [maling](https://www.oppussingstjenester.no/priser/maler) og [gulvsliping](https://ostgulvsliping.no/tips/gulvsliping-pris-hva-koster-det-a-slipe-tregulv/). Innhent alltid egne tilbud.
+:::
+
+---
+
+## Salgstid og Salgspris for Leiligheter
+
+*Leiligheter på 40–70 m², altså omtrent som din.*
+
+```{r scope}
+SCOPE <- "leilighet"
+```
+
+{{< include _salg.qmd >}}
+
+
+---
+
+{{< include _bunn.qmd >}}
