@@ -274,7 +274,7 @@ if (nrow(pick) == 0) {
   cat("Ingen hus i prisklassen er billigere enn forventet akkurat nå.\n")
 } else {
   cat("Huset som er billigst sammenlignet med lignende hus i samme område, blant ", nrow(pick_pool),
-      if (nrow(fresh) > 0) " som er lagt ut de siste to ukene" else " i prisklassen",
+      if (nrow(fresh) > 0) " som er lagt ut de siste to ukene" else " i prisklassen som ligger under forventet pris",
       ". Nybyggprosjekter og hus som trenger oppussing er ikke med.\n\n", sep = "")
   cat(house_cards(pick))
 }
