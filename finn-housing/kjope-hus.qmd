@@ -261,11 +261,12 @@ house_table(houses)
 
 ```{r pick-of-week}
 # The house furthest below what similar houses are listed for, preferably one
-# that is new in the last two weeks. Not one that needs work: it is cheap for a reason.
+# that is new in the last two weeks. Not one that needs work:
+# it is cheap for a reason. New-build projects have no known date and are left out.
 pick_pool <- houses |>
-  filter(!is.na(vs_expected), vs_expected < 0, coalesce(standard, "") != "Renovation project",
+  filter(!is.na(days), !is.na(vs_expected), vs_expected < 0, coalesce(standard, "") != "Renovation project",
          coalesce(category, "") != "Renovation", coalesce(needs_work, 0) == 0)
-fresh <- filter(pick_pool, coalesce(days, as.numeric(Sys.Date() - scraped_date)) <= 14)
+fresh <- filter(pick_pool, days <= 14)
 if (nrow(fresh) > 0) pick_pool <- fresh
 pick <- slice_min(pick_pool, vs_expected, n = 1, with_ties = FALSE)
 
@@ -274,7 +275,7 @@ if (nrow(pick) == 0) {
 } else {
   cat("Huset som er billigst sammenlignet med lignende hus i samme område, blant ", nrow(pick_pool),
       if (nrow(fresh) > 0) " som er lagt ut de siste to ukene" else " i prisklassen",
-      ". Hus som trenger oppussing er ikke med.\n\n", sep = "")
+      ". Nybyggprosjekter og hus som trenger oppussing er ikke med.\n\n", sep = "")
   cat(house_cards(pick))
 }
 ```
