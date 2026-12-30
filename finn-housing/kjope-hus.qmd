@@ -2,6 +2,9 @@
 title: "Kjøpe Hus i Oslo"
 description: "Rekkehus, eneboliger og tomannsboliger til salgs mellom 7,5 og 11 millioner, med mulige kupp, kart og hva lignende hus blir solgt for."
 date: today
+# The old address of the housing page leads here
+aliases:
+  - index.html
 ---
 
 {{< include _oppsett.qmd >}}
@@ -251,6 +254,30 @@ house_table(houses)
 
 **m²** er samlet bruksareal (BRA), som kan inkludere kjeller og bod. Nybyggprosjekter uten oppgitt areal står uten m² og sammenligning.
 :::
+
+---
+
+## Ukens Bolig
+
+```{r pick-of-week}
+# The house furthest below what similar houses are listed for, preferably one
+# that is new in the last two weeks. Not one that needs work: it is cheap for a reason.
+pick_pool <- houses |>
+  filter(!is.na(vs_expected), vs_expected < 0, coalesce(standard, "") != "Renovation project",
+         coalesce(category, "") != "Renovation", coalesce(needs_work, 0) == 0)
+fresh <- filter(pick_pool, scraped_date >= Sys.Date() - 14)
+if (nrow(fresh) > 0) pick_pool <- fresh
+pick <- slice_min(pick_pool, vs_expected, n = 1, with_ties = FALSE)
+
+if (nrow(pick) == 0) {
+  cat("Ingen hus i prisklassen er billigere enn forventet akkurat nå.\n")
+} else {
+  cat("Huset som er billigst sammenlignet med lignende hus i samme område, blant ", nrow(pick_pool),
+      if (nrow(fresh) > 0) " som er nye de siste to ukene" else " i prisklassen",
+      ". Hus som trenger oppussing er ikke med.\n\n", sep = "")
+  cat(house_cards(pick))
+}
+```
 
 ---
 

@@ -36,19 +36,17 @@ website:
           - href: llm-alpha-combination/index.qmd
             text: Signal Combination
           - text: "---"
-          - text: "Ad Hoc"
-          - href: ssrn-research/index.qmd
-            text: Research Trends
-      - text: "Oslo Housing"
-        menu:
-          - href: finn-housing/index.qmd
-            text: Overview
+          - text: "Oslo Housing"
           - href: finn-housing/kjope-hus.qmd
             text: Buying a House
           - href: finn-housing/selge-leilighet.qmd
             text: Selling My Apartment
           - href: finn-housing/boligpriser.qmd
             text: Housing Prices
+          - text: "---"
+          - text: "Ad Hoc"
+          - href: ssrn-research/index.qmd
+            text: Research Trends
       - text: "SSB Analysis"
         href: ssb-daily/index.qmd
       - text: "Trading Analysis and Machine Learning"

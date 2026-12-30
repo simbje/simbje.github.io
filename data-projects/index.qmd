@@ -6,6 +6,9 @@ listing:
     - "../llm-alpha/index.qmd"
     - "../llm-alpha-construction/index.qmd"
     - "../llm-alpha-combination/index.qmd"
+    - "../finn-housing/kjope-hus.qmd"
+    - "../finn-housing/selge-leilighet.qmd"
+    - "../finn-housing/boligpriser.qmd"
     - "../ssrn-research/index.qmd"
   type: default
   sort: "date desc"
