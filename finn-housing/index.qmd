@@ -111,6 +111,8 @@ homes <- df |>
   group_by(home_id) |>
   summarise(
     finn_id     = last(finn_id), ads = n(), restarts = sum(spells) - 1L,
+    # Start of the latest spell on the market
+    last_live   = as.Date(str_match(last(periods), '.*\\["(\\d{4}-\\d\\d-\\d\\d)"')[, 2]),
     first_seen  = min(scraped_date), first_live = min(published_at), checked = max(history_checked_at),
     sold_on     = last(sold_at), withdrawn = is.na(last(sold_at)) & !is.na(last(off_since)),
     price_start = first(coalesce(as.numeric(price_first), as.numeric(price))),
@@ -288,7 +290,7 @@ houses <- all_houses |>
       price / exp(predict(house_fit, pick(everything()))) - 1,
     favourite = favourite_of(neighborhood, title)
   ) |>
-  left_join(select(homes, finn_id, restarts, days, price_start, ads), by = "finn_id") |>
+  left_join(select(homes, finn_id, restarts, days, price_start, ads, last_live), by = "finn_id") |>
   mutate(
     price_start = coalesce(price_start, as.numeric(price_first), as.numeric(price)),
     # Signs that the seller is not getting the price they want
@@ -391,7 +393,8 @@ house_cards <- function(d) {
         if (over > 0) tg$span(class = "is-over", paste0(num(over / 1e6, 2), " mill. over grensen")),
         if (cut >= 1000) tg$span(class = "is-cut", paste0("Satt ned ", num(cut / 1000), " 000 kr")),
         if (h$relisted) tg$span(class = "is-again", paste0("Lagt ut på nytt",
-                                                          if (h$restarts > 1) paste0(" ", h$restarts, " ganger"))),
+                                                          if (h$restarts > 1) paste0(" ", h$restarts, " ganger, sist"),
+                                                          " ", format(h$last_live, "%d.%m.%Y"))),
         if (!is.na(h$days)) tg$span(class = if (h$slow) "is-again", paste(num(h$days), "dager til salgs")),
         if (!is.na(h$standard)) tg$span(unname(coalesce(STANDARD_NO[h$standard], h$standard))),
         if (isTRUE(h$new_kitchen == 1)) tg$span("Nyere kjøkken"),
@@ -585,7 +588,7 @@ raw('<details class="home-group"><summary><span class="home-group-name">Boliger 
     '<span class="home-group-info">', nrow(again_now), " til salgs nå</span></summary>")
 ```
 
-Priser i millioner. **Dager** er regnet fra første gang boligen ble lagt ut, og **På nytt** er hvor mange ganger den har kommet tilbake.
+Priser i millioner. **Dager** er regnet fra første gang boligen ble lagt ut, og **På nytt** er hvor mange ganger den har kommet tilbake. **Sist lagt ut** er siste gang den kom tilbake.
 
 ```{r again-table}
 again_now |>
@@ -597,7 +600,7 @@ again_now |>
     `Første pris` = if_else(abs(change) > 0.005, round(price_start / 1e6, 2), NA_real_),
     `Pris nå` = round(price_now / 1e6, 2),
     Endring = if_else(abs(change) > 0.005, change, NA_real_),
-    `Dager` = days, `På nytt` = restarts,
+    `Dager` = days, `På nytt` = restarts, `Sist lagt ut` = last_live,
     `Ny megler` = if_else(new_broker, "Ja", "")
   ) |>
   datatable(escape = FALSE, rownames = FALSE, class = "compact stripe hover",
@@ -621,7 +624,7 @@ close_group()
 
 **Salgstiden** går fra første publisering til annonsen ble merket solgt. Usolgte og trukne boliger er med som ikke solgt. Tabellen bygger på `r if (HAVE_SALE) sum(sapply(sale_time, function(x) x$n)) else 0` boliger. Datoene er foreløpig lest for `r format(sum(!is.na(df$published_at) & df$published_at != ""), big.mark = " ")` av `r format(nrow(df), big.mark = " ")` annonser, og resten kommer etter hvert. Alle hus utenom nybygg er med.
 
-**Prisene** ser vi bare når vi henter annonsene, annenhver uke. Første pris er den første vi så, så tidligere kutt kan mangle. Hva boligene faktisk ble solgt for, står ikke på Finn.no.
+**Prisene** ser vi bare når vi henter annonsene, annenhver uke. Første pris er den første vi så, så tidligere kutt kan mangle. Endelig salgspris er ikke med her. Den blir synlig under «Hva er denne boligen solgt for tidligere?» i annonsen når salget er tinglyst, ofte noen måneder etter salget.
 :::
 
 ---
