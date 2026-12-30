@@ -359,6 +359,7 @@ check_listing_status <- function(finn_id, url) {
       if (resp_status(resp) >= 400) return(list(status = "gone", area = NA_character_, price = NA_integer_))
 
       doc    <- read_html(resp_body_string(resp))
+      remember_history(con, finn_id, doc)
       labels <- str_squish(html_text(html_elements(doc, "span, div, p, strong, a, h1, h2")))
       area   <- extract_area(doc)
       price  <- as.integer(first_number(fact_lookup(doc)(c("Totalpris", "Prisantydning"))))
@@ -387,6 +388,7 @@ scrape_listing_detail <- function(finn_id, url) {
     NULL
   })
   if (is.null(doc)) return(empty_detail())
+  remember_history(con, finn_id, doc)
 
   get_fact <- fact_lookup(doc)
   if (length(html_elements(doc, "dt")) == 0)
@@ -833,6 +835,14 @@ needs_status <- dbGetQuery(con, paste0(
     LIMIT ", STATUS_BATCH
 ))
 
+# Sold ads are never checked again, so a few per run are read once more for the
+# dates in their log, until all have been.
+needs_status <- rbind(needs_status, dbGetQuery(con, "
+  SELECT finn_id, url FROM listings
+   WHERE status = 'sold' AND url NOT LIKE '%/project%'
+     AND finn_id NOT IN (SELECT finn_id FROM ad_history)
+   ORDER BY scraped_at DESC LIMIT 100"))
+
 if (nrow(needs_status) > 0) {
   message("\nSjekker salgsstatus for ", nrow(needs_status), " annonser...")
   st_counts <- c(active = 0L, sold = 0L, inactive = 0L, gone = 0L, ukjent = 0L)
@@ -895,6 +905,7 @@ message("Annonser som fortsatt er til salgs: ", total_active, " av ",
         dbGetQuery(con, "SELECT COUNT(*) AS n FROM listings")$n)
 
 # ── Export CSV snapshot so the Quarto page can render even before classify.R ──
+log_prices(con)
 n_exported <- export_snapshot(con)
 
 if (scrape_degraded) {

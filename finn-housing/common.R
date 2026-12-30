@@ -32,6 +32,11 @@ EXPORT_COLS <- c(
   "bedrooms", "plot_sqm", "size_internal", "price_first"
 )
 
+# From ad_history.R. home_id is shared by all ads for the same home.
+HISTORY_COLS <- c("home_id", "published_at", "sold_at", "off_since", "periods", "history_checked_at")
+
+source(file.path(HOUSING_DIR, "ad_history.R"), local = TRUE)
+
 # Force a value into something SQLite can bind: exactly length 1, never NULL.
 db_val <- function(x) if (length(x) != 1L) NA else x
 
@@ -145,6 +150,8 @@ migrate_db <- function(con) {
     batch_id TEXT, custom_id TEXT, pos INTEGER, finn_id TEXT,
     described INTEGER, submitted_at TEXT)")
 
+  create_history_tables(con)
+
   # One-time data repair, guarded by user_version so it never runs twice.
   if (dbGetQuery(con, "PRAGMA user_version")[[1]] < 1) {
     rows <- dbGetQuery(con, "SELECT finn_id, description FROM listings WHERE description IS NOT NULL")
@@ -171,8 +178,13 @@ migrate_db <- function(con) {
 export_snapshot <- function(con) {
   snap <- dbGetQuery(con, paste0("SELECT ", paste(EXPORT_COLS, collapse = ", "),
                                  ", description FROM listings ORDER BY scraped_at DESC, finn_id"))
+  h <- dbGetQuery(con, "SELECT * FROM ad_history")
+  h <- h[match(snap$finn_id, h$finn_id), ]
+  snap <- cbind(snap, h[c("unit_key", "published_at", "sold_at", "off_since", "periods")],
+                history_checked_at = h$checked_at)
+  snap$home_id <- link_homes(snap, HOUSE_TYPES)
   # The features go to the page, the long ad texts do not.
-  snap <- cbind(snap[EXPORT_COLS],
+  snap <- cbind(snap[c(EXPORT_COLS, HISTORY_COLS)],
                 text_features(snap$title, snap$description, snap$scraped_at))
   write.csv(snap, CSV_PATH, row.names = FALSE, fileEncoding = "UTF-8")
   message("CSV skrevet: ", nrow(snap), " annonser, ",
