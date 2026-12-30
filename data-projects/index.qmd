@@ -9,6 +9,7 @@ listing:
     - "../finn-housing/kjope-hus.qmd"
     - "../finn-housing/selge-leilighet.qmd"
     - "../finn-housing/boligpriser.qmd"
+    - "../ssb-daily/index.qmd"
     - "../ssrn-research/index.qmd"
   type: default
   sort: "date desc"

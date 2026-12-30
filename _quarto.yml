@@ -44,11 +44,13 @@ website:
           - href: finn-housing/boligpriser.qmd
             text: Housing Prices
           - text: "---"
+          - text: "Statistics Norway"
+          - href: ssb-daily/index.qmd
+            text: SSB Analysis
+          - text: "---"
           - text: "Ad Hoc"
           - href: ssrn-research/index.qmd
             text: Research Trends
-      - text: "SSB Analysis"
-        href: ssb-daily/index.qmd
       - text: "Trading Analysis and Machine Learning"
         href: https://01a1165b-cc6f-0ba4-638a-adce2fa8a494.share.connect.posit.cloud/
     right:
