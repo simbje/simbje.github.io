@@ -265,7 +265,7 @@ house_table(houses)
 pick_pool <- houses |>
   filter(!is.na(vs_expected), vs_expected < 0, coalesce(standard, "") != "Renovation project",
          coalesce(category, "") != "Renovation", coalesce(needs_work, 0) == 0)
-fresh <- filter(pick_pool, scraped_date >= Sys.Date() - 14)
+fresh <- filter(pick_pool, coalesce(days, as.numeric(Sys.Date() - scraped_date)) <= 14)
 if (nrow(fresh) > 0) pick_pool <- fresh
 pick <- slice_min(pick_pool, vs_expected, n = 1, with_ties = FALSE)
 
@@ -273,7 +273,7 @@ if (nrow(pick) == 0) {
   cat("Ingen hus i prisklassen er billigere enn forventet akkurat nå.\n")
 } else {
   cat("Huset som er billigst sammenlignet med lignende hus i samme område, blant ", nrow(pick_pool),
-      if (nrow(fresh) > 0) " som er nye de siste to ukene" else " i prisklassen",
+      if (nrow(fresh) > 0) " som er lagt ut de siste to ukene" else " i prisklassen",
       ". Hus som trenger oppussing er ikke med.\n\n", sep = "")
   cat(house_cards(pick))
 }
