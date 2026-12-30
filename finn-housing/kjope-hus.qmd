@@ -280,6 +280,35 @@ if (nrow(pick) == 0) {
 }
 ```
 
+### Interessant Alternativ
+
+```{r alternative-pick}
+# Any kind of home at any price: the lowest price per m² against the average of
+# the area, standard and category medians (value_score). Newly collected first.
+alt_pool <- classified |>
+  filter(status == "active", !is.na(price), !is.na(size_sqm), !is.na(url), !is.na(value_score),
+         price_sqm > 35000, size_sqm >= 30,   # cheaper than this is a home in distress
+         category != "Renovation", coalesce(standard, "") != "Renovation project") |>
+  arrange(desc(value_score), desc(size_sqm))
+alt_new <- filter(alt_pool, scraped_date >= Sys.Date() - 14)
+if (nrow(alt_new) > 0) alt_pool <- alt_new
+alt <- slice_head(alt_pool, n = 1)
+
+if (nrow(alt) == 0) {
+  cat("Ikke nok annonser til å velge et alternativ ennå.\n")
+} else {
+  cat("Valgt blant alle boligtyper og priser i Oslo, også leiligheter: den som gir mest for pengene per m² av ",
+      nrow(alt_pool), " annonser. Her er forventet pris snittet av medianprisene for området, standarden og kategorien.\n\n", sep = "")
+  alt |>
+    left_join(select(homes, finn_id, restarts, days, price_start, last_live), by = "finn_id") |>
+    mutate(vs_expected = price_sqm / ref_psqm - 1,
+           price_start = coalesce(price_start, as.numeric(price_first), as.numeric(price)),
+           slow = coalesce(days >= 90, FALSE), relisted = coalesce(restarts > 0, FALSE)) |>
+    house_cards() |>
+    cat()
+}
+```
+
 ---
 
 ## Oslo på Kartet
