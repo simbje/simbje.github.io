@@ -1,12 +1,142 @@
 ---
 title: "Selge Leilighet i Oslo"
-description: "Hva som er verdt å pusse opp før salg av en leilighet på 53 m², hva etasjen betyr, og hvor lang tid salget tar."
+description: "Hva sammenlignbare leiligheter koster, hva du sitter igjen med etter salget, hva som er verdt å pusse opp på 53 m², og hvor lang tid salget tar."
 date: today
 ---
 
 {{< include _oppsett.qmd >}}
 
 Sist oppdatert **`r format(last_scrape, "%d.%m.%Y")`**.
+
+## Hva Er Leiligheten Verdt?
+
+```{r comps}
+# Comparable flats: similar size, older buildings, the two inner-east areas.
+COMP_AREAS <- c("Grünerløkka - Sofienberg", "Gamle Oslo")
+COMP_SIZE  <- c(45, 62)
+COMP_YEAR  <- 1945
+comps <- df |>
+  filter(property_type == "Leilighet", !str_detect(url, "/realestate/project"),
+         neighborhood %in% COMP_AREAS, between(size_sqm, COMP_SIZE[1], COMP_SIZE[2]),
+         year_built <= COMP_YEAR, between(price_sqm, 30000, 250000)) |>
+  # The same flat is often advertised more than once: keep the newest ad
+  arrange(desc(scraped_date)) |>
+  distinct(address, size_sqm, floor, .keep_all = TRUE)
+HAVE_COMPS <- nrow(comps) >= 15
+nok <- function(x, d = -3) format(round(x, d), big.mark = "\u00a0", scientific = FALSE, trim = TRUE)
+```
+
+```{r comps-answer}
+#| eval: !expr HAVE_COMPS
+q <- quantile(comps$price_sqm, c(0.25, 0.5, 0.75), names = FALSE)
+comp_row <- function(d, name) tibble(
+  Utvalg = name, Antall = nrow(d),
+  `Lav (25 %)` = nok(quantile(d$price_sqm, 0.25)), Midt = nok(median(d$price_sqm)),
+  `Høy (75 %)` = nok(quantile(d$price_sqm, 0.75)))
+cat("**Halvparten av de sammenlignbare leilighetene ligger på ", nok(q[1]), "–", nok(q[3]), " kr per m².** For 53 m² blir det ",
+    number(q[1] * 53 / 1e6, 0.1, decimal.mark = ","), "–", number(q[3] * 53 / 1e6, 0.1, decimal.mark = ","),
+    " millioner i totalpris, med ", number(q[2] * 53 / 1e6, 0.1, decimal.mark = ","), " millioner i midten.\n\n", sep = "")
+rows <- list(comp_row(comps, "Alle"), comp_row(filter(comps, status == "sold"), "Solgt"),
+             comp_row(filter(comps, status == "active"), "Til salgs nå"),
+             comp_row(filter(comps, floor == 1), "Bare 1. etasje"))
+bind_rows(rows) |> filter(Antall >= 5) |> knitr::kable(align = "lrrrr") |> print()
+```
+
+*Prisantydning per m², med fellesgjeld og kjøpers omkostninger. Leiligheter på `r COMP_SIZE[1]`–`r COMP_SIZE[2]` m² i bygg fra `r COMP_YEAR` eller før, på Grünerløkka, Sofienberg og i Gamle Oslo.*
+
+```{r comps-table}
+#| eval: !expr HAVE_COMPS
+raw('<details class="home-group"><summary><span class="home-group-name">Se de sammenlignbare leilighetene</span>',
+    '<span class="home-group-info">', nrow(comps), " leiligheter</span></summary>")
+comps |>
+  transmute(
+    Bolig = paste0('<a href="', url, '" target="_blank" rel="noopener">',
+                   htmltools::htmlEscape(str_remove(coalesce(address, "Vis annonse"), ", Oslo$")), "</a>"),
+    `Område` = factor(neighborhood), `m²` = size_sqm, Etasje = floor, `Totalpris` = price / 1e6,
+    `Kr per m²` = round(price_sqm, -2),
+    Status = factor(recode(status, sold = "Solgt", active = "Til salgs", .default = "Tatt ned")),
+    Hentet = scraped_date) |>
+  datatable(escape = FALSE, rownames = FALSE, class = "compact stripe hover", filter = "top",
+            options = list(dom = "tip", pageLength = 10, scrollX = TRUE, order = list(),
+                           language = list(info = "Viser _START_–_END_ av _TOTAL_", infoFiltered = " (filtrert fra _MAX_)",
+                                           infoEmpty = "Ingen boliger", zeroRecords = "Ingen treff",
+                                           paginate = list(previous = "Forrige", `next` = "Neste")))) |>
+  formatCurrency("Totalpris", currency = "", mark = " ", dec.mark = ",", digits = 2) |>
+  formatCurrency("Kr per m²", currency = "", mark = " ", digits = 0)
+```
+
+```{r comps-close}
+#| eval: !expr HAVE_COMPS
+close_group()
+```
+
+::: {.callout-note appearance="minimal" collapse="true"}
+#### Slik leser du tallene
+
+- **Dette er prisantydning, ikke salgspris.** Også for de solgte. Be megleren om de faktiske salgsprisene.
+- **Selveier og borettslag er blandet.** Totalprisen på en selveierleilighet inneholder 2,5 % dokumentavgift, som kjøperen av en borettslagsleilighet slipper. Sammenlign derfor med litt lavere tall hvis du selger i borettslag.
+- **Arealet er total BRA**, som også kan ta med bod og innglasset balkong. Bruk samme mål for din egen leilighet.
+:::
+
+### Hva sitter du igjen med?
+
+Fyll inn egne tall. Prisen er uten kjøpers omkostninger. Tallene blir bare brukt i nettleseren din og lagres ikke.
+
+```{r net-calculator}
+#| eval: !expr HAVE_COMPS
+tg <- htmltools::tags
+net_in <- function(id, label, value = "") tg$label(label, tg$input(
+  id = id, type = "text", inputmode = "numeric", class = "net-in", placeholder = "0",
+  value = if (is.numeric(value)) format(value, big.mark = " ", scientific = FALSE) else value))
+knitr::raw_html(paste0(
+  as.character(tg$div(
+    class = "reno-calc",
+    tg$div(class = "reno-inputs",
+      # Ad prices include up to 2.5 % buyer fees, which the seller never sees
+      net_in("net-total", "Pris med fellesgjeld (kr)", round(q[2] * 53 / 1.025, -5)),
+      net_in("net-debt", "Din andel fellesgjeld (kr)"),
+      net_in("net-cost", "Salgskostnader (kr)", 120000),
+      net_in("net-loan", "Restlån (kr)"),
+      net_in("net-bought", "Kjøpesum uten fellesgjeld (kr)"),
+      net_in("net-reno", "Kjøpskostnader og påkostninger (kr)")),
+    tg$div(id = "net-out", class = "reno-rows", `aria-live` = "polite"))),
+  '<script>
+(function () {
+  const el = id => document.getElementById(id), num = id => +el(id).value.replace(/\\D/g, "");
+  const kr = n => { const a = Math.round(Math.abs(n) / 1e4) * 1e4;
+                    return (n < 0 && a ? "−" : "") + a.toLocaleString("nb-NO"); };
+  function draw() {
+    const total = num("net-total"), bought = num("net-bought");
+    if (!total) { el("net-out").textContent = "Fyll inn pris."; return; }
+    el("net-out").innerHTML = [["5 % lavere pris", 0.95], ["Prisen du fylte inn", 1], ["5 % høyere pris", 1.05]].map(([name, f]) => {
+      const sale = total * f - num("net-debt"), net = sale - num("net-cost"),
+            gain = net - bought - num("net-reno");
+      return `<div class="reno-row"><div class="reno-name">${name}</div>
+        <div><span>Utbetalt til deg</span><strong>${kr(net - num("net-loan"))}</strong><small>etter lån og kostnader</small></div>
+        <div><span>Gevinst</span><strong>${bought ? kr(gain) : "–"}</strong><small>${bought ? "mot det du har betalt" : "fyll inn kjøpesum"}</small></div>
+        <div><span>Skatt hvis ikke skattefri</span><strong>${bought ? kr(Math.max(0, gain) * 0.22) : "–"}</strong><small>22 % av gevinsten</small></div></div>`;
+    }).join("");
+  }
+  document.querySelectorAll(".net-in").forEach(i => {
+    i.addEventListener("input", draw);
+    i.addEventListener("blur", () => { const n = num(i.id); if (n) i.value = n.toLocaleString("nb-NO"); });
+  });
+  draw();
+})();
+</script>'))
+```
+
+- **Skatt:** Gevinsten er vanligvis skattefri når du har eid boligen i mer enn ett år og bodd der i minst 12 av de siste 24 månedene. Se [Skatteetaten](https://www.skatteetaten.no/person/skatt/hjelp-til-riktig-skatt/bolig-og-eiendeler/bolig-eiendom-tomt/salg/).
+- **Salgskostnader:** 120 000 kr er et grovt anslag for megler, annonser, tilstandsrapport og forsikring. Hent tilbud fra flere meglere og sammenlign totalprisen.
+
+### Sjekk før du legger ut
+
+1. **Borettslaget:** fellesgjeld, felleskostnader, forkjøpsrett, planlagt vedlikehold og om du kan betale ned din del av fellesgjelden.
+2. **Papirer:** tilstandsrapport, energimerking, og kvitteringer for bad, kjøkken, rør og elektrisk arbeid.
+3. **1. etasje:** vær klar for spørsmål om innsyn, støy, lys og sikkerhet, og ta bildene på dagtid.
+4. **Egenerklæringen:** oppgi alle feil du kjenner til. Det gir færre krav i etterkant.
+
+---
 
 ## Hva Er Verdt å Pusse Opp?
 
