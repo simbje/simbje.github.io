@@ -1,0 +1,306 @@
+{
+  "run_date": "2027-01-01",
+  "candidates_count": 73,
+  "sources_used": ["arxiv:cs.LG", "arxiv:stat.ME", "arxiv:stat.ML", "arxiv:econ.EM", "arxiv:q-fin.MF", "arxiv:q-fin.RM", "arxiv:stat.AP", "arxiv:q-fin.TR", "arxiv:q-fin.GN", "arxiv:q-fin.ST", "arxiv:econ.GN", "arxiv:q-fin.CP", "arxiv:q-fin.PM", "arxiv:econ.TH"],
+  "bucket_counts": {
+    "data_science": 26,
+    "finance": 25,
+    "social_sciences": 27
+  },
+  "top_papers": {
+    "data_science": [
+      {
+        "id": "arxiv:2612.50663",
+        "rank": 1,
+        "title": "Supervise What You Certify: Stop-Harm Prediction for Early Stopping in Reasoning Models",
+        "authors": "Jie Wang",
+        "url": "https://arxiv.org/abs/2612.50663",
+        "source": "arxiv",
+        "why_trending": "Addresses the critical problem of reducing inference costs in reasoning models while preserving correctness—essential as these models scale. Introduces 'stop-harm' prediction as a theoretically-grounded certification target.",
+        "topics": [
+          "Early Stopping and Model Efficiency",
+          "LLM Reasoning and Verification"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50684",
+        "rank": 2,
+        "title": "Which Response Should We Label? Evaluating Best-of-$N$ Across Generation Budgets",
+        "authors": "Kang Liu",
+        "url": "https://arxiv.org/abs/2612.50684",
+        "source": "arxiv",
+        "why_trending": "Novel statistical approach to estimating full best-of-N performance curves from partial labels. Highly relevant for LLM evaluation under budget constraints, using adaptive reweighting schemes.",
+        "topics": [
+          "Best-of-N Sampling and Estimation",
+          "Efficient LLM Evaluation"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50713",
+        "rank": 3,
+        "title": "TimesFM-Picker: Seismic Phase Picking With a General-Purpose Time-Series Foundation Model",
+        "authors": "Yusuf Sezer Car",
+        "url": "https://arxiv.org/abs/2612.50713",
+        "source": "arxiv",
+        "why_trending": "Demonstrates that frozen general-purpose foundation models can outperform domain-trained specialists. Shows practical transfer learning for seismic phase picking, opening new applications for time-series models.",
+        "topics": [
+          "Foundation Models and Transfer Learning",
+          "Time Series Applications"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50672",
+        "rank": 4,
+        "title": "Joint Predictive Inference via Tabular Foundation Models Providing Only Marginal Predictions",
+        "authors": "Zhaohui Li",
+        "url": "https://arxiv.org/abs/2612.50672",
+        "source": "arxiv",
+        "why_trending": "Bridges foundation models (TabPFN, TabICL) with classical statistical copula methods for joint inference. Addresses real gap in multivariate predictive inference without task-specific retraining.",
+        "topics": [
+          "Foundation Models and Transfer Learning",
+          "Tabular and Multivariate Prediction"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50778",
+        "rank": 5,
+        "title": "Adaptive Experimental Design for Efficient Treatment Effect Estimation with Automatic Neyman Error Minimization and Covariate Balancing via Riesz Regression",
+        "authors": "Masahiro Kato",
+        "url": "https://arxiv.org/abs/2612.50778",
+        "source": "arxiv",
+        "why_trending": "Combines adaptive experimental design with Riesz regression for treatment effect estimation. Handles covariate balancing and automatic Neyman optimization, advancing causal inference methodology.",
+        "topics": [
+          "Causal Inference and Experimental Design",
+          "Neyman Allocation"
+        ]
+      }
+    ],
+    "finance": [
+      {
+        "id": "arxiv:2612.49758",
+        "rank": 1,
+        "title": "Risk and ambiguity in linear credibility",
+        "authors": "Christopher Bier-Wong",
+        "url": "https://arxiv.org/abs/2612.49758",
+        "source": "arxiv",
+        "why_trending": "Extends linear credibility theory to handle model ambiguity and distributional robustness—critical for insurers facing model misspecification and social inflation. Applies robust optimization to insurance premium pricing.",
+        "topics": [
+          "Risk Modeling and Robust Optimization",
+          "Insurance and Premium Pricing"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50826",
+        "rank": 2,
+        "title": "Optimal Execution Games with Power-Law Transient Impact",
+        "authors": "Steven Campbell",
+        "url": "https://arxiv.org/abs/2612.50826",
+        "source": "arxiv",
+        "why_trending": "Solves N-player optimal execution games with power-law impact kernels in closed form. Contrasts with prior nonexistence results and provides Nash equilibrium structure without ad-hoc regularization.",
+        "topics": [
+          "Optimal Execution and Market Microstructure",
+          "Game Theory in Finance"
+        ]
+      },
+      {
+        "id": "arxiv:2612.48738",
+        "rank": 3,
+        "title": "When Labels Are Scarce: Synthetic Supervision for Financial Text Analysis",
+        "authors": "Eghbal Rahimikia",
+        "url": "https://arxiv.org/abs/2612.48738",
+        "source": "arxiv",
+        "why_trending": "Demonstrates practical use of generative models for synthetic financial text labeling. Shows that synthetic supervision yields economically meaningful sentiment measures comparable to human-labeled benchmarks.",
+        "topics": [
+          "Synthetic Supervision in Finance",
+          "NLP for Financial Analysis"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50578",
+        "rank": 4,
+        "title": "A coupled Brenier--Strassen Theorem for martingale transport with price impact",
+        "authors": "Erhan Bayraktar",
+        "url": "https://arxiv.org/abs/2612.50578",
+        "source": "arxiv",
+        "why_trending": "Establishes coupled Brenier-Strassen decomposition for martingale transport with price impact. Novel theoretical framework extending optimal transport to realistic market settings with execution costs.",
+        "topics": [
+          "Optimal Transport in Finance",
+          "Martingale Methods and Pricing"
+        ]
+      },
+      {
+        "id": "arxiv:2612.49610",
+        "rank": 5,
+        "title": "Volatility Drag in Short-Maturity Options on Leveraged Exchange-Traded Funds",
+        "authors": "Juhyep Lee",
+        "url": "https://arxiv.org/abs/2612.49610",
+        "source": "arxiv",
+        "why_trending": "Derives universal scaling rules for LETF option implied volatility smiles as maturity shrinks. Explains leverage effects on short-maturity options independent of underlying stochastic volatility model.",
+        "topics": [
+          "Volatility Modeling and Derivatives",
+          "Leveraged Assets"
+        ]
+      }
+    ],
+    "social_sciences": [
+      {
+        "id": "arxiv:2612.50542",
+        "rank": 1,
+        "title": "What Do Lying Costs Accomplish? Strategic Communication under Bounded Reasoning",
+        "authors": "Philipp Külpmann",
+        "url": "https://arxiv.org/abs/2612.50542",
+        "source": "arxiv",
+        "why_trending": "Examines strategic communication under bounded rationality using level-k framework. Shows lying costs can fail to encourage honesty when receivers adjust beliefs endogenously—fundamental for mechanism design.",
+        "topics": [
+          "Strategic Communication and Mechanism Design",
+          "Behavioral Economics"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50597",
+        "rank": 2,
+        "title": "Games with Reprogrammable Agents",
+        "authors": "Daniele Condorelli",
+        "url": "https://arxiv.org/abs/2612.50597",
+        "source": "arxiv",
+        "why_trending": "First game-theoretic framework for reprogrammable agents (e.g., AI systems). Shows principals can commit via lotteries over programs to improve outcomes—increasingly relevant for AI governance.",
+        "topics": [
+          "AI Governance and Mechanism Design",
+          "Game Theory for AI Systems"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50867",
+        "rank": 3,
+        "title": "Robustness and Simple Contracts in Sequential Screening",
+        "authors": "Sivakorn Sanguanmoo",
+        "url": "https://arxiv.org/abs/2612.50867",
+        "source": "arxiv",
+        "why_trending": "Explains gap between theory and practice: simple contracts emerge optimal under distributional robustness in sequential screening. Provides theory for real-world contract simplicity.",
+        "topics": [
+          "Contract Theory and Screening",
+          "Robust Mechanism Design"
+        ]
+      },
+      {
+        "id": "arxiv:2612.50124",
+        "rank": 4,
+        "title": "Algorithmic Pricing When Customers Face Switching Costs",
+        "authors": "Jiawei Chen",
+        "url": "https://arxiv.org/abs/2612.50124",
+        "source": "arxiv",
+        "why_trending": "Shows standard tests for algorithmic collusion fail with switching costs. Proposes corrections that work on real U.S. deposit market data, advancing detection of algorithmic pricing abuses.",
+        "topics": [
+          "Algorithmic Collusion and Pricing",
+          "Competition Policy"
+        ]
+      },
+      {
+        "id": "arxiv:2612.49945",
+        "rank": 5,
+        "title": "Optimal Transparency in Graphon Games",
+        "authors": "Kota Murayama",
+        "url": "https://arxiv.org/abs/2612.49945",
+        "source": "arxiv",
+        "why_trending": "Extends beauty-contest model to graphon games with optimal transparency design. Shows full disclosure optimal iff mean-squared Katz-Bonacich centrality ≤ 1—novel coordination insight.",
+        "topics": [
+          "Information Disclosure and Coordination",
+          "Game Theory Extensions"
+        ]
+      }
+    ]
+  },
+  "topics": [
+    {
+      "name": "Early Stopping and Model Efficiency",
+      "paper_ids": [
+        "arxiv:2612.50663",
+        "arxiv:2612.50670",
+        "arxiv:2612.50708"
+      ],
+      "summary": "Papers addressing cost-effective inference through early stopping, selective verification, and adaptive sampling for large language models and reasoning tasks. Focus on reducing computational burden while preserving accuracy."
+    },
+    {
+      "name": "Foundation Models and Transfer Learning",
+      "paper_ids": [
+        "arxiv:2612.50713",
+        "arxiv:2612.50672",
+        "arxiv:2612.50699"
+      ],
+      "summary": "Studies of general-purpose foundation models (TimesFM, TabPFN, TabICL, multimodal LLMs) applied to domain-specific tasks without task-specific retraining. Emphasizes transfer learning effectiveness and continual adaptation."
+    },
+    {
+      "name": "LLM Reasoning, Verification and Interpretability",
+      "paper_ids": [
+        "arxiv:2612.50663",
+        "arxiv:2612.50619",
+        "arxiv:2612.50702",
+        "arxiv:2612.50684"
+      ],
+      "summary": "Papers on understanding and improving LLM reasoning chains, sycophancy, memorization effects, and verification methods. Includes best-of-N estimation and interpretable certification of reasoning quality."
+    },
+    {
+      "name": "Best-of-N Sampling and Efficient Evaluation",
+      "paper_ids": [
+        "arxiv:2612.50684",
+        "arxiv:2612.50708"
+      ],
+      "summary": "Methods for estimating performance curves (pass@k, best-of-N) under limited evaluation budgets. Uses unbiased estimation, adaptive stopping, and reweighting to extrapolate from partial observations."
+    },
+    {
+      "name": "Causal Inference and Experimental Design",
+      "paper_ids": [
+        "arxiv:2612.50778",
+        "arxiv:2612.49622"
+      ],
+      "summary": "Advanced causal identification and treatment effect estimation using adaptive designs, covariate balancing, and Neyman allocation. Includes interleaving experiments and semiparametric online learning methods."
+    },
+    {
+      "name": "Optimal Execution and Market Microstructure",
+      "paper_ids": [
+        "arxiv:2612.50826",
+        "arxiv:2612.50130",
+        "arxiv:2612.50312",
+        "arxiv:2612.49486"
+      ],
+      "summary": "Game-theoretic models of optimal trading execution with price impact, liquidity constraints, and strategic behavior. Covers N-player games, back-runner dynamics, and CEX-DEX arbitrage with execution delays."
+    },
+    {
+      "name": "Risk Modeling and Robust Optimization",
+      "paper_ids": [
+        "arxiv:2612.49758",
+        "arxiv:2612.50212",
+        "arxiv:2612.50624",
+        "arxiv:2612.47527"
+      ],
+      "summary": "Methods for assessing model robustness under distribution shifts, model ambiguity, and correlation uncertainty. Includes distributionally robust optimization, worst-case risk bounds, and ambiguity-averse frameworks."
+    },
+    {
+      "name": "Volatility Modeling and Derivatives Pricing",
+      "paper_ids": [
+        "arxiv:2612.49610",
+        "arxiv:2612.50578",
+        "arxiv:2612.48194"
+      ],
+      "summary": "Theoretical and computational advances in option pricing under stochastic volatility, price impact, and exotic constraints. Includes LETF options, swing options, and martingale optimal transport frameworks."
+    },
+    {
+      "name": "Strategic Communication and Mechanism Design",
+      "paper_ids": [
+        "arxiv:2612.50542",
+        "arxiv:2612.50597",
+        "arxiv:2612.50867",
+        "arxiv:2612.50037"
+      ],
+      "summary": "Game-theoretic models of information disclosure, contract design, and incentive mechanisms under bounded rationality and learning. Includes agent reprogramming, performance rating design, and robust screening."
+    },
+    {
+      "name": "Algorithmic Collusion, Pricing and Competition Policy",
+      "paper_ids": [
+        "arxiv:2612.50124",
+        "arxiv:2612.49945"
+      ],
+      "summary": "Detection and analysis of algorithmic pricing coordination; effects of switching costs and market structure on competitive outcomes. Advances empirical and theoretical tools for antitrust enforcement."
+    }
+  ]
+}
